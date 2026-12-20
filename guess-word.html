@@ -109,7 +109,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
       <li>隨時可以估答案：估啱得分，問得越少、用越少提示，分越高。估錯最多 3 次。</li>
     </ol>
   </div>
-  <div class="build">v1.3 · 2026-12-20</div>
+  <div class="build">v1.4 · 2026-12-21</div>
 </section>
 
 <!-- LOBBY -->
@@ -138,7 +138,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <button class="btn ghost" id="btnKickLobby" type="button" style="display:none">🚪 踢走朋友，重新等入房</button>
     <button class="btn ghost" id="btnLeaveLobby" type="button">← 離開房間</button>
   </div>
-  <div class="build">v1.3 · 2026-12-20</div>
+  <div class="build">v1.4 · 2026-12-21</div>
 </section>
 
 <!-- VOTE -->
@@ -1067,8 +1067,10 @@ function renderGame(){
   var canAct=S.myTurn&&!S.meDone&&!S.waitingAnswer&&S.phase==="game";
   $("btnAsk").disabled=!canAct;
   $("btnGuess").disabled=!canAct;
-  $("qInput").disabled=!canAct;
-  $("guessInput").disabled=!canAct;
+  /* Inputs stay enabled off-turn so player can draft next question/guess;
+     only the send buttons grey out until it is their turn. */
+  $("qInput").disabled=false;
+  $("guessInput").disabled=false;
   $("btnHint").disabled=S.meDone||S.myHints>=MAX_HINTS;
   $("btnHint").textContent=S.myHints>=MAX_HINTS?"💡 提示用晒":"💡 提示（扣分）"+(S.myHints?" 已用 "+S.myHints+" 次":"");
   $("btnGiveUp").disabled=S.meDone;
