@@ -73,6 +73,8 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
 .banner .bt{font-weight:900;font-size:19px}
 .banner .bm{font-size:16px;margin-top:2px;word-break:break-all}
 .banner.good{background:#0d7a52}.banner.bad{background:#b03a3a}
+#answerCard.need-answer{outline:4px solid #f2b705;animation:ansPulse 1s ease-in-out infinite}
+@keyframes ansPulse{0%,100%{box-shadow:0 0 0 0 rgba(242,183,5,.55)}50%{box-shadow:0 0 0 12px rgba(242,183,5,0)}}
 .inputrow{display:flex;gap:8px;align-items:stretch}
 .inputrow input[type=text],.inputrow textarea{flex:1;min-width:0}
 .micbtn{flex:0 0 56px;border:2px solid #e3e3ef;background:#fff;border-radius:14px;font-size:24px;cursor:pointer;font-family:inherit}
@@ -109,7 +111,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
       <li>隨時可以估答案：估啱得分，問得越少、用越少提示，分越高。估錯最多 3 次。</li>
     </ol>
   </div>
-  <div class="build">v1.4 · 2026-12-21</div>
+  <div class="build">v1.5 · 2026-12-21</div>
 </section>
 
 <!-- LOBBY -->
@@ -138,7 +140,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <button class="btn ghost" id="btnKickLobby" type="button" style="display:none">🚪 踢走朋友，重新等入房</button>
     <button class="btn ghost" id="btnLeaveLobby" type="button">← 離開房間</button>
   </div>
-  <div class="build">v1.4 · 2026-12-21</div>
+  <div class="build">v1.5 · 2026-12-21</div>
 </section>
 
 <!-- VOTE -->
@@ -247,6 +249,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
   <div class="card center">
     <div class="bigword" style="font-size:32px" id="finalWinner"></div>
     <p class="scorebig" id="finalScoreTxt"></p>
+    <p class="muted" id="finalRevealTxt"></p>
     <p class="muted">再嚟一場會重新投票揀範疇，總分由零開始。</p>
     <button class="btn" id="btnRematch" type="button">🔁 再嚟一場</button>
     <p class="center muted" id="rematchStatus"></p>
@@ -263,6 +266,16 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <p class="muted">用提示會扣 15 分，提示會越嚟越明顯。</p>
     <button class="btn" id="btnHintYes" type="button">要提示</button>
     <button class="btn ghost" id="btnHintNo" type="button">唔使，我自己估</button>
+  </div>
+</div>
+
+<!-- NEAR-MISS ADJUDICATION -->
+<div class="overlay" id="ovAdjudge">
+  <div class="box">
+    <h2>🤔 好接近喎</h2>
+    <p id="adjudgeTxt"></p>
+    <button class="btn teal" id="btnAdjYes" type="button">✅ 當佢啱</button>
+    <button class="btn" id="btnAdjNo" type="button">❌ 唔當，計估錯</button>
   </div>
 </div>
 
@@ -305,6 +318,88 @@ var WORD_BANK={
 "學校用品":[["鉛筆","寫字，要刨"],["原子筆","寫字唔使刨，藍色黑色"],["擦膠","擦走鉛筆字"],["間尺","量長度，畫直線"],["書包","孭返學裝書"],["課本","上堂用嘅書"],["筆記簿","抄筆記"],["計算機","計數，考試可以用"],["剪刀","剪紙剪嘢"],["膠水","黐嘢用"],["顏色筆","畫畫上色"],["畫簿","畫畫用嘅簿"],["黑板","老師寫字，粉筆"],["粉筆","喺黑板寫字"],["書枱","學生坐嘅枱"],["校服","返學著嘅衫"],["功課","放學要做嘅作業"],["考試","測驗，溫書"],["畢業證書","讀完書拎嘅證書"],["字典","查字點解點讀"]],
 "節日習俗":[["農曆新年","派利是，拜年食年糕"],["聖誕節","聖誕老人派禮物，聖誕樹"],["中秋節","食月餅玩燈籠，賞月"],["端午節","食糭，扒龍舟"],["清明節","掃墓拜山"],["重陽節","登高，拜山"],["情人節","二月十四，送朱古力花"],["萬聖節","扮鬼扮馬，攞糖"],["復活節","復活蛋，兔仔"],["母親節","送花俾媽媽"],["父親節","多謝爸爸"],["生日","食蛋糕吹蠟燭許願"],["婚禮","結婚擺酒，派帖"],["滿月酒","BB出世一個月擺酒"],["冬至","做冬食湯圓，一家人食飯"],["元宵節","食湯圓，燈會"],["七夕","牛郎織女，中國情人節"],["除夕","年三十晚，倒數迎新年"],["開年飯","新年後第一餐飯"],["派利是","新年俾紅包晚輩"]]
 };
+/* Regional / alternate names for the same word (HK / Taiwan / Mainland /
+   Japan / English / simplified). A guess matching any alias counts
+   correct. Aliases are keyed by main word; they are only ever sent to
+   the player who is meant to see that word (the validator), never to
+   the player who has to guess it. */
+var WORD_ALIASES={
+"菠蘿包":["pineapple bun"],"燒賣":["siu mai","烧卖"],"蛋撻":["egg tart","蛋挞"],"雲吞麵":["wonton noodles","云吞面","餛飩麵"],"叉燒飯":["char siu rice","叉烧饭"],"雞蛋仔":["egg waffle","鸡蛋仔"],"魚蛋":["fish ball","鱼蛋"],"壽司":["sushi","寿司"],"拉麵":["ramen","拉面"],"漢堡包":["hamburger","汉堡","漢堡"],"薯條":["french fries","fries","炸薯條"],"雪糕":["ice cream","冰淇淋","冰激凌"],"朱古力":["chocolate","巧克力"],"西瓜":["watermelon"],"香蕉":["banana"],"蘋果":["apple"],"牛扒":["steak","牛排"],"沙律":["salad","沙拉","色拉"],"餃子":["dumpling","饺子","水餃"],"湯圓":["tangyuan","汤圆"],
+"大象":["elephant"],"熊貓":["panda","熊猫","貓熊"],"企鵝":["penguin","企鹅"],"長頸鹿":["giraffe","长颈鹿"],"獅子":["lion","狮子"],"老虎":["tiger"],"兔仔":["rabbit","兔子"],"金魚":["goldfish","金鱼"],"海豚":["dolphin"],"貓頭鷹":["owl","猫头鹰"],"蝴蝶":["butterfly"],"蜜蜂":["bee"],"蜘蛛":["spider"],"青蛙":["frog"],"馬騮":["monkey","猴子","馬騮仔"],"袋鼠":["kangaroo"],"北極熊":["polar bear","北极熊"],"鱷魚":["crocodile","鳄鱼"],"蝸牛":["snail","蜗牛"],"鸚鵡":["parrot","鹦鹉"],
+"鐵達尼號":["Titanic","泰坦尼克號","泰坦尼克"],"哈利波特":["Harry Potter"],"復仇者聯盟":["Avengers","复仇者联盟"],"蜘蛛俠":["Spider-Man","蜘蛛人","蜘蛛侠"],"蝙蝠俠":["Batman","蝙蝠侠"],"功夫熊貓":["Kung Fu Panda","功夫熊猫"],"冰雪奇緣":["Frozen","冰雪奇缘"],"玩轉腦朋友":["Inside Out","腦筋急轉彎","头脑特工队"],"尋找尼莫":["Finding Nemo","海底總動員","海底总动员"],"獅子王":["Lion King","狮子王"],"侏羅紀公園":["Jurassic Park","侏罗纪公园"],"星球大戰":["Star Wars","星際大戰","星球大战"],"教父":["Godfather"],"無間道":["Infernal Affairs","无间道"],"少林足球":["Shaolin Soccer"],"食神":["God of Cookery"],"賭神":["God of Gamblers","赌神"],"英雄本色":["A Better Tomorrow"],"花樣年華":["In the Mood for Love","花样年华"],"臥虎藏龍":["Crouching Tiger Hidden Dragon","卧虎藏龙"],
+"周杰倫":["Jay Chou","周杰伦"],"周星馳":["Stephen Chow","星爺","周星驰"],"劉德華":["Andy Lau","華仔","劉華","刘德华"],"張學友":["Jacky Cheung","歌神","张学友"],"郭富城":["Aaron Kwok"],"黎明":["Leon Lai"],"陳奕迅":["Eason Chan","Eason","陈奕迅"],"容祖兒":["Joey Yung","容祖儿"],"謝霆鋒":["Nicholas Tse","谢霆锋"],"古天樂":["Louis Koo","古天乐"],"成龍":["Jackie Chan","成龙"],"李連杰":["Jet Li","李连杰"],"周潤發":["Chow Yun-fat","發哥","周润发"],"梁朝偉":["Tony Leung","梁朝伟"],"張曼玉":["Maggie Cheung","张曼玉"],"林青霞":["Brigitte Lin"],"梅艷芳":["Anita Mui","梅姐","梅艳芳"],"張國榮":["Leslie Cheung","哥哥","张国荣"],"鄧麗君":["Teresa Teng","邓丽君"],"李小龍":["Bruce Lee","李小龙"],
+"多啦A夢":["Doraemon","哆啦A夢","小叮噹","叮噹","机器猫"],"大雄":["Nobita","野比大雄"],"比卡超":["Pikachu","皮卡丘"],"小智":["Ash Ketchum","Ash"],"路飛":["Luffy","魯夫","路飞"],"鳴人":["Naruto","漩渦鳴人","漩涡鸣人"],"孫悟空":["Goku","卡卡羅特","孙悟空"],"柯南":["Conan","江戶川柯南","江户川柯南"],"櫻桃小丸子":["Chibi Maruko-chan","小丸子"],"蠟筆小新":["Crayon Shin-chan","小新","蜡笔小新"],"美少女戰士":["Sailor Moon","美少女战士","セーラームーン"],"龍貓":["Totoro","龙猫"],"Hello Kitty":["吉蒂貓","凱蒂貓","凯蒂猫"],"米奇老鼠":["Mickey Mouse","米奇","米老鼠"],"唐老鴨":["Donald Duck","唐老鸭"],"史諾比":["Snoopy","史努比"],"蠟筆小新爸爸":["野原廣志","野原广志"],"阿童木":["Astro Boy","鐵臂阿童木","铁臂阿童木"],"鐵臂阿童木妹妹":["小蘭","Uran","小兰"],"一休和尚":["一休"],
+"超級瑪利歐":["Mario","瑪利歐","马里奥","超级马里奥","瑪莉歐"],"俄羅斯方塊":["Tetris","俄罗斯方块"],"食鬼":["Pac-Man","吃豆人","小精靈"],"街頭霸王":["Street Fighter","街头霸王","快打旋風"],"寶可夢":["Pokemon","Pokémon","寵物小精靈","精靈寶可夢","神奇寶貝","口袋妖怪"],"薩爾達傳說":["Zelda","塞爾達傳說","塞尔达传说"],"我的世界":["Minecraft","當個創世神"],"英雄聯盟":["League of Legends","LoL","英雄联盟"],"王者榮耀":["Honor of Kings","王者荣耀"],"原神":["Genshin Impact"],"動物森友會":["Animal Crossing","集合啦動物森友會","动物森友会","動森"],"太鼓達人":["Taiko no Tatsujin","太鼓达人"],"麻雀":["Mahjong","麻將","麻将"],"鬥地主":["Dou Dizhu","斗地主"],"鋤大D":["Big Two","大老二"],"飛行棋":["Ludo","飞行棋"],"大富翁":["Monopoly","地產大亨"],"象棋":["Chinese chess","中國象棋","中国象棋"],"圍棋":["Go","围棋"],"數獨":["Sudoku","数独"],
+"鋼琴":["piano","钢琴"],"結他":["guitar","吉他"],"小提琴":["violin"],"鼓":["drum"],"笛子":["flute","笛"],"二胡":["erhu"],"古箏":["guzheng","古筝"],"薩克斯風":["saxophone","薩克斯","萨克斯风"],"口琴":["harmonica"],"烏克麗麗":["ukulele","尤克里里","乌克丽丽"],"唱K":["karaoke","卡拉OK","KTV"],"演唱會":["concert","演唱会"],"耳機":["earphones","headphones","耳机"],"喇叭":["speaker","音箱"],"音符":["musical note"],"合唱團":["choir","合唱团"],"交響樂":["symphony","交响乐"],"搖滾樂":["rock music","摇滚乐","搖滾"],"爵士樂":["jazz","爵士乐"],"民歌":["folk song","民謠"],
+"足球":["football","soccer","踢波"],"籃球":["basketball","篮球"],"羽毛球":["badminton"],"乒乓球":["table tennis"],"網球":["tennis","网球"],"游泳":["swimming","游水"],"跑步":["running"],"行山":["hiking","爬山","遠足"],"踩單車":["cycling","騎單車","骑自行车","騎腳踏車"],"滑板":["skateboard"],"拳擊":["boxing","拳击"],"柔道":["judo"],"跆拳道":["taekwondo"],"瑜伽":["yoga","瑜珈"],"健身":["fitness","做gym"],"滑雪":["skiing"],"衝浪":["surfing","冲浪"],"攀石":["rock climbing","攀岩"],"射箭":["archery"],"跳繩":["skipping rope","跳绳"],
+"醫生":["doctor","医生","大夫"],"護士":["nurse","护士"],"老師":["teacher","老师","教師"],"警察":["police","差人"],"消防員":["firefighter","消防员"],"廚師":["chef","厨师","大廚"],"司機":["driver","司机"],"律師":["lawyer","律师","大狀"],"法官":["judge"],"記者":["reporter","journalist","记者"],"攝影師":["photographer","摄影师"],"髮型師":["hair stylist","发型师","理髮師"],"空姐":["flight attendant","空中小姐","空乘"],"機師":["pilot","机师","飛行員","飞行员"],"工程師":["engineer","工程师"],"程式員":["programmer","程序员","軟件工程師","軟體工程師"],"設計師":["designer","设计师"],"歌手":["singer"],"演員":["actor","演员"],"農夫":["farmer","农夫","農民"],
+"尖沙咀":["Tsim Sha Tsui","TST"],"旺角":["Mong Kok"],"銅鑼灣":["Causeway Bay","铜锣湾"],"中環":["Central","中环"],"迪士尼樂園":["Disneyland","迪士尼","迪斯尼樂園"],"海洋公園":["Ocean Park","海洋公园"],"太平山頂":["Victoria Peak","山頂","太平山"],"維多利亞港":["Victoria Harbour","維港","维多利亚港"],"大澳":["Tai O"],"長洲":["Cheung Chau","长洲"],"南丫島":["Lamma Island","南丫岛"],"西貢":["Sai Kung","西贡"],"赤柱":["Stanley"],"淺水灣":["Repulse Bay","浅水湾"],"天壇大佛":["Big Buddha","大佛","天坛大佛"],"黃大仙祠":["Wong Tai Sin Temple","黃大仙廟","黄大仙祠"],"車公廟":["Che Kung Temple","车公庙"],"星光大道":["Avenue of Stars"],"蘭桂坊":["Lan Kwai Fong","兰桂坊"],"廟街":["Temple Street","庙街"],
+"日本":["Japan"],"韓國":["South Korea","Korea","韩国","南韓"],"泰國":["Thailand","泰国"],"英國":["UK","United Kingdom","英国"],"法國":["France","法国"],"美國":["USA","America","United States","美国"],"澳洲":["Australia","澳大利亞","澳大利亚"],"加拿大":["Canada"],"新加坡":["Singapore","星加坡"],"台灣":["Taiwan","台湾"],"北京":["Beijing"],"上海":["Shanghai"],"廣州":["Guangzhou","广州"],"深圳":["Shenzhen"],"澳門":["Macau","Macao","澳门"],"意大利":["Italy","義大利"],"西班牙":["Spain"],"德國":["Germany","德国"],"印度":["India"],"埃及":["Egypt"],
+"巴士":["bus","公車","公交車","公交","公共汽車"],"地鐵":["metro","subway","港鐵","地铁","捷運"],"的士":["taxi","計程車","出租車","出租车"],"電車":["tram","叮叮","电车"],"渡輪":["ferry","渡轮","小輪"],"飛機":["airplane","plane","飞机"],"火車":["train","火车","列車"],"單車":["bicycle","bike","自行車","腳踏車","单车"],"電單車":["motorcycle","機車","摩托車","电单车"],"貨車":["truck","货车","卡車"],"消防車":["fire truck","消防车"],"救護車":["ambulance","救护车"],"警車":["police car","警车"],"直升機":["helicopter","直升机"],"船":["boat","ship"],"纜車":["cable car","缆车"],"小巴":["minibus","公共小巴"],"跑車":["sports car","跑车"],"校巴":["school bus","校車"],"熱氣球":["hot air balloon","热气球"],
+"手機":["smartphone","mobile phone","手机","行動電話"],"電腦":["computer","电脑"],"平板電腦":["tablet","iPad","平板","平板电脑"],"智能手錶":["smartwatch","智能手表","智慧手錶"],"相機":["camera","相机","照相機"],"無人機":["drone","无人机","空拍機"],"機械人":["robot","机器人","机械人"],"電動車":["electric car","EV","电动车","電動汽車"],"充電器":["charger","充电器","叉電器"],"滑鼠":["mouse","鼠標"],"鍵盤":["keyboard","键盘"],"螢幕":["screen","monitor","屏幕"],"打印機":["printer","打印机","印表機"],"遊戲機":["game console","游戏机"],"VR眼鏡":["VR headset","虛擬實境眼鏡","VR眼镜"],"智能音箱":["smart speaker","智慧音箱"],"機械鍵盤":["mechanical keyboard","机械键盘"],"外置硬碟":["external hard drive","外置硬盘","移動硬碟"],"路由器":["router"],
+"梳化":["sofa","沙發","沙发"],"床":["bed"],"雪櫃":["fridge","refrigerator","冰箱","雪柜"],"洗衣機":["washing machine","洗衣机"],"冷氣機":["air conditioner","冷氣","空調","冷气机"],"電視":["TV","television","電視機","电视"],"微波爐":["microwave","微波炉"],"電飯煲":["rice cooker","電鍋","电饭煲"],"吸塵機":["vacuum cleaner","吸尘机","吸塵器"],"風扇":["fan","风扇","電風扇"],"檯燈":["desk lamp","枱燈","台灯"],"衣櫃":["wardrobe","衣柜"],"鏡":["mirror","鏡子","镜"],"毛巾":["towel"],"牙刷":["toothbrush"],"枕頭":["pillow","枕头"],"被":["blanket","被子","棉被"],"窗簾":["curtains","窗帘"],"垃圾桶":["trash can"],"掃把":["broom","扫把"],
+"蘋果公司":["Apple","蘋果","苹果公司"],"三星":["Samsung"],"耐克":["Nike"],"阿迪達斯":["Adidas","愛迪達"],"麥當勞":["McDonald's","麦当劳","麥記"],"肯德基":["KFC"],"星巴克":["Starbucks"],"可口可樂":["Coca-Cola","Coke","可樂","可口可乐"],"百事可樂":["Pepsi","百事","百事可乐"],"迪士尼":["Disney"],"樂高":["LEGO","乐高"],"宜家":["IKEA","宜家家居"],"無印良品":["MUJI","无印良品"],"優衣庫":["UNIQLO","优衣库"],"香奈兒":["Chanel","香奈儿"],"路易威登":["Louis Vuitton","LV"],"愛馬仕":["Hermes","爱马仕"],"勞力士":["Rolex","劳力士"],"豐田":["Toyota","丰田"],"奔馳":["Mercedes-Benz","Benz","賓士","平治","奔驰"],
+"秦始皇":["Qin Shi Huang","嬴政"],"諸葛亮":["Zhuge Liang","孔明","诸葛亮"],"關羽":["Guan Yu","關公","关羽"],"岳飛":["Yue Fei","岳飞"],"成吉思汗":["Genghis Khan","鐵木真","铁木真"],"孔子":["Confucius","孔夫子"],"孫中山":["Sun Yat-sen","國父","孙中山","孫文"],"毛澤東":["Mao Zedong","毛主席","毛泽东"],"愛因斯坦":["Einstein","Albert Einstein","爱因斯坦"],"牛頓":["Newton","Isaac Newton","牛顿"],"愛迪生":["Edison","Thomas Edison","爱迪生"],"達文西":["da Vinci","Leonardo da Vinci","達芬奇","达芬奇"],"莎士比亞":["Shakespeare","莎士比亚"],"拿破崙":["Napoleon","拿破仑"],"林肯":["Lincoln","Abraham Lincoln"],"華盛頓":["Washington","George Washington","华盛顿"],"甘地":["Gandhi","聖雄甘地"],"德蘭修女":["Mother Teresa","德蕾莎修女","特蕾莎修女"],"居里夫人":["Marie Curie","居禮夫人"],"貝多芬":["Beethoven","贝多芬"],
+"太陽":["sun","太阳"],"月亮":["moon","月球"],"星星":["star"],"彩虹":["rainbow"],"落雨":["rain","下雨"],"打雷":["thunder"],"閃電":["lightning","闪电"],"颱風":["typhoon","台风"],"地震":["earthquake"],"火山":["volcano"],"海嘯":["tsunami","海啸"],"雪":["snow"],"霧":["fog","雾"],"雲":["cloud","云"],"風":["wind","风"],"海浪":["wave","浪"],"瀑布":["waterfall"],"森林":["forest"],"沙漠":["desert"],"冰川":["glacier"],
+"眼睛":["eyes"],"鼻":["nose","鼻子"],"嘴":["mouth","嘴巴"],"耳仔":["ears","耳朵"],"頭髮":["hair","头发"],"手":["hand"],"腳":["foot","feet","脚"],"心臟":["heart","心脏"],"大腦":["brain","大脑"],"牙齒":["teeth","牙齿"],"舌頭":["tongue","舌头","脷"],"手指":["fingers"],"腳趾":["toes","脚趾"],"膝頭":["knee","膝蓋","膝盖"],"膊頭":["shoulder","肩膀","膊头"],"肚":["belly","肚子","腹部"],"背脊":["back"],"眉毛":["eyebrows"],"下巴":["chin"],"頸":["neck","颈","脖子"],
+"鉛筆":["pencil","铅笔"],"原子筆":["ballpoint pen","圓珠筆","原子笔"],"擦膠":["eraser","橡皮擦","擦胶"],"間尺":["ruler","直尺"],"書包":["school bag","backpack","书包"],"課本":["textbook","课本","教科書"],"筆記簿":["notebook","筆記本","笔记本"],"計算機":["calculator","計數機","计算机"],"剪刀":["scissors","鉸剪"],"膠水":["glue","胶水"],"顏色筆":["colour pencils","colored pencils","彩色筆","颜色笔"],"畫簿":["sketchbook","畫冊","画簿"],"黑板":["blackboard"],"粉筆":["chalk","粉笔"],"書枱":["desk","書桌","书桌"],"校服":["school uniform"],"功課":["homework","功课","作業"],"考試":["exam","考试"],"畢業證書":["diploma","毕业证书"],"字典":["dictionary"],
+"農曆新年":["Chinese New Year","春節","春节","农历新年"],"聖誕節":["Christmas","圣诞节","聖誕"],"中秋節":["Mid-Autumn Festival","中秋","中秋节"],"端午節":["Dragon Boat Festival","端午","端午节"],"清明節":["Qingming Festival","清明","清明节"],"重陽節":["Double Ninth Festival","重陽","重阳节"],"情人節":["Valentine's Day","情人节"],"萬聖節":["Halloween","万圣节","哈囉喂"],"復活節":["Easter","复活节"],"母親節":["Mother's Day","母亲节"],"父親節":["Father's Day","父亲节"],"生日":["birthday"],"婚禮":["wedding","婚礼"],"滿月酒":["full moon banquet","滿月宴","满月酒"],"冬至":["Winter Solstice","做冬"],"元宵節":["Lantern Festival","元宵","元宵节"],"七夕":["Qixi Festival"],"除夕":["New Year's Eve","年三十晚"],"開年飯":["開年","开年饭"],"派利是":["red packet","利是","紅包","红包"]
+};
+function aliasesFor(wordObj){
+  if(!wordObj)return [];
+  if(wordObj.aliases&&wordObj.aliases.length)return wordObj.aliases;
+  var name=typeof wordObj==="string"?wordObj:wordObj.w;
+  return WORD_ALIASES[name]||[];
+}
+function wordDisplay(name,aliases){
+  var a=aliases&&aliases.length?aliases:(WORD_ALIASES[name]||[]);
+  return a.length?name+"（又叫："+a.join("、")+"）":name;
+}
+function isCorrectGuess(guess,wordObj){
+  if(!wordObj)return false;
+  var g=normalizeGuess(guess);
+  if(!g)return false;
+  if(g===normalizeGuess(wordObj.w))return true;
+  return aliasesFor(wordObj).some(function(a){return normalizeGuess(a)===g;});
+}
+function editDistance(a,b){
+  var m=a.length,n=b.length;
+  if(Math.abs(m-n)>2)return 99;
+  var prev=[],cur=[],i,j;
+  for(j=0;j<=n;j++)prev[j]=j;
+  for(i=1;i<=m;i++){
+    cur[0]=i;
+    for(j=1;j<=n;j++){
+      cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a.charAt(i-1)===b.charAt(j-1)?0:1));
+    }
+    var t=prev;prev=cur;cur=t;
+  }
+  return prev[n];
+}
+/* Near miss: close enough that the player who can see the word should
+   adjudicate. Conservative: 1 edit for short names, 2 for long ones,
+   containment with small length difference, or same characters in a
+   different order. Clearly different words (e.g. 美少女戰士 vs
+   光之美少女) do not trigger. */
+function nearMissTarget(guess,wordObj){
+  if(!wordObj)return null;
+  var g=normalizeGuess(guess);
+  if(g.length<2)return null;
+  var targets=[wordObj.w].concat(aliasesFor(wordObj));
+  for(var i=0;i<targets.length;i++){
+    var t=normalizeGuess(targets[i]);
+    if(!t||t===g)continue;
+    var maxDist=t.length>=6?2:1;
+    if(editDistance(g,t)<=maxDist)return targets[i];
+    if(t.length>=3&&g.length>=3&&
+       (t.indexOf(g)>=0||g.indexOf(t)>=0)&&Math.abs(t.length-g.length)<=2)
+      return targets[i];
+    if(t.length>=3&&t.length===g.length&&
+       t.split("").sort().join("")===g.split("").sort().join(""))
+      return targets[i];
+  }
+  return null;
+}
 var CATEGORIES=Object.keys(WORD_BANK);
 /* Preset questions: [question, tag]. Ordered broad -> specific per
    category. Suggestions adapt to category, already-asked questions,
@@ -387,7 +482,7 @@ function pickTwoWords(cat,usedWords,rng){
   var pool=WORD_BANK[cat].filter(function(e){return usedWords.indexOf(e[0])<0;});
   if(pool.length<2)pool=WORD_BANK[cat].slice();
   var s=shuffle(pool,rng);
-  return [{w:s[0][0],clue:s[0][1]},{w:s[1][0],clue:s[1][1]}];
+  return [{w:s[0][0],clue:s[0][1],aliases:WORD_ALIASES[s[0][0]]||[]},{w:s[1][0],clue:s[1][1],aliases:WORD_ALIASES[s[1][0]]||[]}];
 }
 function scoreRound(solved,questions,hints,wrong){
   if(!solved)return 0;
@@ -402,7 +497,7 @@ function hintText(wordObj,level){
   if(level===2)return "提示 2：呢個詞有 "+w.length+" 個字，第一個字係「"+w.charAt(0)+"」";
   return "提示 3：最後一個字係「"+w.charAt(w.length-1)+"」，而且"+wordObj.clue;
 }
-function normalizeGuess(s){return String(s||"").trim().replace(/\s+/g,"");}
+function normalizeGuess(s){return String(s||"").normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu,"");}
 
 /* ================= state ================= */
 var $=function(id){return document.getElementById(id);};
@@ -423,12 +518,12 @@ function freshState(mode){
     notes:[],hintsShown:[],hintPopupAt:{},oppActivity:[],lastQA:null,
     myRoundScore:0,oppRoundScore:0,
     nextMe:false,nextOpp:false,rematchMe:false,rematchOpp:false,
-    seenMsg:{},clients:[],myId:null,oppId:null,ignoredIds:{},leaving:false,pendingOppQuestion:null,pendingGuess:null,lastSeen:0,
+    seenMsg:{},clients:[],myId:null,oppId:null,ignoredIds:{},leaving:false,pendingOppQuestion:null,pendingGuess:null,pendingAdjudication:null,lastSeen:0,
     hbTimer:null,helloTimer:null,resumeTimer:null,gameOver:false,freeNote:"",lastAnswerToOpp:null,lastGuessResultForOpp:null,needSync:false,hiddenAt:0,restored:false};
 }
 function isHost(){return S&&S.mode==="online-host";}
 var SESSION_KEY="guessWordSessionV1";
-var SESSION_FIELDS=["mode","myName","oppName","roomCode","connected","oppJoined","meReady","oppReady","phase","myVotes","oppVotes","voteSubmitted","matchCats","round","usedWords","totalMe","totalOpp","cat","myWord","oppWord","myWordRevealed","myTurn","waitingAnswer","pendingQuestion","myQ","oppQ","myWrong","oppWrong","myHints","oppHints","meSolved","oppSolved","meDone","oppDone","meGaveUp","oppGaveUp","notes","hintsShown","hintPopupAt","oppActivity","lastQA","myRoundScore","oppRoundScore","nextMe","nextOpp","rematchMe","rematchOpp","myId","oppId","ignoredIds","pendingOppQuestion","pendingGuess","gameOver","freeNote","lastAnswerToOpp","lastGuessResultForOpp"];
+var SESSION_FIELDS=["mode","myName","oppName","roomCode","connected","oppJoined","meReady","oppReady","phase","myVotes","oppVotes","voteSubmitted","matchCats","round","usedWords","totalMe","totalOpp","cat","myWord","oppWord","myWordRevealed","myTurn","waitingAnswer","pendingQuestion","myQ","oppQ","myWrong","oppWrong","myHints","oppHints","meSolved","oppSolved","meDone","oppDone","meGaveUp","oppGaveUp","notes","hintsShown","hintPopupAt","oppActivity","lastQA","myRoundScore","oppRoundScore","nextMe","nextOpp","rematchMe","rematchOpp","myId","oppId","ignoredIds","pendingOppQuestion","pendingGuess","pendingAdjudication","gameOver","freeNote","lastAnswerToOpp","lastGuessResultForOpp"];
 var lastSaveAt=0;
 function saveSession(force){
   if(!S||!S.roomCode||S.leaving)return;
@@ -462,17 +557,45 @@ function toast(msg){
   var t=$("toast");t.textContent=msg;t.classList.add("on");
   clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.classList.remove("on");},2800);
 }
-var bannerTimer=null;
-function showBanner(title,msg,kind){
+var bannerTimer=null,lastBannerKey="";
+function showBanner(title,msg,kind,opts){
+  opts=opts||{};
+  var key=opts.key||(title+"|"+(msg||""));
+  if(opts.dedupe&&key===lastBannerKey&&$("banner").classList.contains("on"))return;
+  lastBannerKey=key;
   var b=$("banner");
   $("bannerTitle").textContent=title;
   $("bannerMsg").textContent=msg||"";
   b.className="banner on"+(kind?" "+kind:"");
-  if(navigator.vibrate){try{navigator.vibrate(80);}catch(e){}}
+  if(navigator.vibrate){try{navigator.vibrate(opts.vibrate||80);}catch(e){}}
   clearTimeout(bannerTimer);
-  bannerTimer=setTimeout(hideBanner,5500);
+  if(!opts.persist)bannerTimer=setTimeout(hideBanner,opts.duration||5500);
 }
-function hideBanner(){$("banner").classList.remove("on");}
+function hideBanner(){$("banner").classList.remove("on");lastBannerKey="";}
+var lastTurnPromptKey="";
+/* Unmissable "your turn" prompt, once per transition (deduped by key).
+   Never touches qInput/guessInput drafts. */
+function promptMyTurn(key,msg){
+  if(!S||S.phase!=="game"||S.meDone||S.waitingAnswer||!S.myTurn)return;
+  if(key&&key===lastTurnPromptKey)return;
+  lastTurnPromptKey=key||"";
+  showBanner("👉 到你啦！",msg||"問問題或者估答案啦。","good",
+    {key:"turn:"+key,dedupe:true,duration:8000,vibrate:[80,60,80]});
+}
+function promptAnswer(){
+  if(!S||!S.pendingOppQuestion)return;
+  var card=$("answerCard");
+  $("oppQuestionTxt").textContent=S.pendingOppQuestion;
+  card.style.display="block";
+  card.classList.add("need-answer");
+  showBanner("👉 到你答問題啦！","朋友問：「"+S.pendingOppQuestion+"」— 撳下面「係／唔係／唔肯定」答佢。","",
+    {key:"answer:"+S.round+":"+S.pendingOppQuestion,dedupe:true,persist:true,vibrate:[80,60,80]});
+  if(card.scrollIntoView)card.scrollIntoView({behavior:"smooth",block:"center"});
+}
+function clearAnswerPrompt(){
+  $("answerCard").style.display="none";
+  $("answerCard").classList.remove("need-answer");
+}
 $("banner").addEventListener("click",hideBanner);
 function esc(s){return String(s).replace(/[&<>"']/g,function(m){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m];});}
 function homeError(msg){var e=$("homeErr");e.textContent=msg;e.classList.add("on");}
@@ -858,7 +981,7 @@ function clearOpponentState(){
   S.matchCats=[];S.round=0;S.usedWords=[];S.totalMe=0;S.totalOpp=0;
   resetRoundState();
   S.cat="";S.myWord=null;S.oppWord=null;
-  S.pendingOppQuestion=null;S.pendingGuess=null;
+  S.pendingOppQuestion=null;S.pendingGuess=null;S.pendingAdjudication=null;
   S.rematchMe=false;S.rematchOpp=false;S.gameOver=false;S.lastSeen=0;
   $("ovDisc").classList.remove("on");
   $("ovHint").classList.remove("on");
@@ -1034,7 +1157,11 @@ function enterGame(){
   renderPresets();
   show("scr-game");
   renderGame();
-  toast("第 "+S.round+" 局 · 範疇："+S.cat+(S.myTurn?"，你先問！":"，朋友先問"));
+  lastTurnPromptKey="";
+  if(S.myTurn)promptMyTurn("round-start-"+S.round,
+    "第 "+S.round+" 局 · 範疇："+S.cat+"。你先問問題或者估答案啦！");
+  else showBanner("第 "+S.round+" 局開始","範疇："+S.cat+"。朋友先問，等佢問你；你可以預先打定問題。","",
+    {key:"round-wait-"+S.round,dedupe:true,duration:8000});
 }
 function renderPresets(){
   if(!S)return;
@@ -1132,12 +1259,14 @@ function answerQuestion(ans){
   send({type:"answer",ans:ans});
   S.oppQ++;
   S.pendingOppQuestion=null;
-  $("answerCard").style.display="none";
+  clearAnswerPrompt();hideBanner();
   /* turn passes to me unless I am done or opponent is done */
   if(!S.meDone)S.myTurn=true;
   else S.myTurn=false;
   checkOppOutOfQuestions();
   renderGame();
+  if(S.myTurn&&!S.meDone)promptMyTurn("after-my-answer-"+S.round+"-"+S.oppQ,
+    "你答完喇，而家到你問問題或者估答案。");
   maybeRoundEnd();
 }
 $("btnAnsYes").addEventListener("click",function(){answerQuestion("係");});
@@ -1155,7 +1284,6 @@ function afterMyAnswerReceived(ans){
   var q=S.pendingQuestion;
   S.notes.push({kind:"qa",q:q,ans:ans});
   S.lastQA={q:q,ans:ans};
-  showBanner("朋友答你："+ans,"你問：「"+q+"」",ans==="係"?"good":(ans==="唔係"?"bad":""));
   S.pendingQuestion="";S.waitingAnswer=false;
   if(S.myQ>=MAX_QUESTIONS&&!S.meSolved){
     finishMyRound(false,"問夠 "+MAX_QUESTIONS+" 條都未估到");
@@ -1167,6 +1295,11 @@ function afterMyAnswerReceived(ans){
       $("ovHint").classList.add("on");
     }
   }
+  var nextTxt=S.meDone?"呢局你完成咗。":(S.myTurn?"👉 到你繼續問問題或者估答案！":"而家到朋友問，你可以預先打定下一條。");
+  showBanner("朋友答你："+ans,"你問：「"+q+"」。"+nextTxt,
+    ans==="係"?"good":(ans==="唔係"?"bad":""),
+    {key:"ans-"+S.round+"-"+S.myQ,dedupe:true,duration:8000,vibrate:S.myTurn?[80,60,80]:80});
+  if(S.myTurn)lastTurnPromptKey="after-opp-answer-"+S.round+"-"+S.myQ;
   renderGame();
   var items=$("notesList").children;
   if(items.length&&items[items.length-1].scrollIntoView)
@@ -1190,19 +1323,62 @@ function applyMyGuessResult(correct,revealedWord){
     S.meSolved=true;
     if(revealedWord)S.myWordRevealed=revealedWord;
     else if(S.myWord)S.myWordRevealed=S.myWord.w;
-    toast("🎉 估啱咗！");
+    if(S.pendingGuess&&S.myWordRevealed&&normalizeGuess(S.pendingGuess)!==normalizeGuess(S.myWordRevealed))
+      toast("🎉 估啱咗！「"+S.pendingGuess+"」即係「"+S.myWordRevealed+"」");
+    else toast("🎉 估啱咗！");
     finishMyRound(true);
   }else{
     S.myWrong++;
     S.notes.push({kind:"wrong",g:S.pendingGuess});
-    toast("❌ 唔係「"+S.pendingGuess+"」，再諗下");
+    if(S.myWrong>=MAX_WRONG)toast("❌ 唔係「"+S.pendingGuess+"」");
     if(S.myWrong>=MAX_WRONG)finishMyRound(false,"估錯 "+MAX_WRONG+" 次");
-    else S.myTurn=S.oppDone;
+    else{S.myTurn=S.oppDone;
+      if(S.myTurn)showBanner("👉 到你啦！","唔係「"+S.pendingGuess+"」，朋友已經完成，繼續到你問或者估。","bad",
+        {key:"my-wrong-cont-"+S.round+"-"+S.myWrong,dedupe:true,duration:8000,vibrate:[80,60,80]});
+      else toast("❌ 唔係「"+S.pendingGuess+"」，再諗下，而家到朋友。");}
   }
   S.pendingGuess=null;
   renderGame();
   maybeRoundEnd();
 }
+
+/* ================= near-miss adjudication =================
+   Validator (who can see the word) decides whether a close guess
+   counts. Guesser only learns accept/reject. */
+function showAdjudication(){
+  if(!S||!S.pendingAdjudication||!S.oppWord)return;
+  $("adjudgeTxt").textContent="朋友估「"+S.pendingAdjudication.g+"」，同答案「"+
+    wordDisplay(S.oppWord.w,aliasesFor(S.oppWord))+"」好接近，當唔當佢啱？";
+  $("ovAdjudge").classList.add("on");
+  if(navigator.vibrate)navigator.vibrate([80,60,80]);
+}
+function decideAdjudication(accept){
+  if(!S||!S.pendingAdjudication)return;
+  var g=S.pendingAdjudication.g;
+  S.pendingAdjudication=null;
+  $("ovAdjudge").classList.remove("on");
+  S.lastGuessResultForOpp={g:g,correct:!!accept};
+  send({type:"guess-result",correct:!!accept,word:accept?(S.oppWord?S.oppWord.w:null):null});
+  if(accept){
+    S.oppSolved=true;
+    recordOppActivity("🎉 朋友估啱咗（接近答案，你接受咗）：「"+g+"」（即係「"+S.oppWord.w+"」）");
+    showBanner(S.meDone?"🎉 朋友估啱咗！":"👉 到你啦！朋友估啱咗",
+      "你接受咗佢估「"+g+"」。"+(S.meDone?"":"到你繼續問問題或者估答案。"),"good",
+      {key:"opp-solved-"+S.round,dedupe:true,duration:8000,vibrate:[80,60,80]});
+    if(!S.meDone){S.myTurn=true;lastTurnPromptKey="opp-done-"+S.round;}
+  }else{
+    S.oppWrong++;
+    recordOppActivity("❌ 朋友估錯咗：「"+g+"」（第 "+S.oppWrong+" 次）");
+    if(!S.meDone)S.myTurn=true;
+    showBanner(S.meDone?"朋友估錯咗":"👉 到你啦！朋友估錯咗",
+      "你唔接受「"+g+"」，計估錯（第 "+S.oppWrong+" 次）。"+(S.meDone?"":"到你問問題或者估答案啦。"),"bad",
+      {key:"opp-wrong-"+S.round+"-"+S.oppWrong,dedupe:true,duration:8000,vibrate:[80,60,80]});
+    if(S.myTurn)lastTurnPromptKey="opp-wrong-"+S.round+"-"+S.oppWrong;
+  }
+  renderGame();saveSession(true);
+}
+$("btnAdjYes").addEventListener("click",function(){decideAdjudication(true);});
+$("btnAdjNo").addEventListener("click",function(){decideAdjudication(false);});
 
 /* ================= hints ================= */
 $("btnHint").addEventListener("click",requestHint);
@@ -1268,8 +1444,8 @@ function showRoundEnd(){
   if(S.round>=3){showFinal();return;}
   S.phase="roundend";
   $("roundEndTitle").textContent="第 "+S.round+" 局完喇";
-  $("revealMyWord").textContent=S.myWordRevealed||"？？？";
-  $("revealOppWord").textContent=S.oppWord?S.oppWord.w:"？？？";
+  $("revealMyWord").textContent=S.myWordRevealed?wordDisplay(S.myWordRevealed):"？？？";
+  $("revealOppWord").textContent=S.oppWord?wordDisplay(S.oppWord.w,aliasesFor(S.oppWord)):"？？？";
   $("roundScoreTxt").textContent="呢局 你 "+S.myRoundScore+" 分 : "+S.oppRoundScore+" 分 朋友";
   $("totalScoreTxt").textContent="總分 你 "+S.totalMe+" : "+S.totalOpp+" "+(S.oppName||"朋友");
   $("btnNextRound").disabled=false;
@@ -1288,6 +1464,12 @@ function maybeNextRound(){
   if(!isHost()||!S.nextMe||!S.nextOpp)return;
   if(S.round<3)hostStartRound(S.round+1);
 }
+function updateFinalReveal(){
+  var el=$("finalRevealTxt");if(!el||!S)return;
+  var mine=S.myWordRevealed?wordDisplay(S.myWordRevealed):"？？？";
+  var opp=S.oppWord?wordDisplay(S.oppWord.w,aliasesFor(S.oppWord)):"？？？";
+  el.textContent="最後一局：你要估嘅詞係「"+mine+"」；朋友要估嘅詞係「"+opp+"」。";
+}
 function showFinal(){
   S.phase="final";S.gameOver=true;
   var winner=S.totalMe>S.totalOpp?"🎉 你贏咗！":(S.totalMe<S.totalOpp?"😅 朋友贏咗":"🤝 打和！");
@@ -1295,6 +1477,7 @@ function showFinal(){
   $("finalScoreTxt").textContent="你 "+S.totalMe+" 分 : "+S.totalOpp+" 分 "+(S.oppName||"朋友");
   $("btnRematch").disabled=false;
   $("rematchStatus").textContent="";
+  updateFinalReveal();
   show("scr-final");
 }
 $("btnRematch").addEventListener("click",function(){
@@ -1378,7 +1561,7 @@ function sendSync(){
     host:{q:S.myQ,wrong:S.myWrong,hints:S.myHints,solved:S.meSolved,done:S.meDone,gaveUp:S.meGaveUp,score:S.myRoundScore},
     guest:{q:S.oppQ,wrong:S.oppWrong,hints:S.oppHints,solved:S.oppSolved,done:S.oppDone,gaveUp:S.oppGaveUp,score:S.oppRoundScore},
     pendingHostQuestion:S.pendingQuestion||"",pendingGuestQuestion:S.pendingOppQuestion||"",
-    pendingHostGuess:S.pendingGuess||"",
+    pendingHostGuess:S.pendingGuess||"",adjudicatingGuestGuess:!!S.pendingAdjudication,
     lastAnswerToGuest:S.lastAnswerToOpp,lastGuessResultForGuest:S.lastGuessResultForOpp,
     nextHost:S.nextMe,nextGuest:S.nextOpp,rematchHost:S.rematchMe,rematchGuest:S.rematchOpp,
     gameOver:S.gameOver});
@@ -1425,6 +1608,10 @@ function applySync(d){
   S.needSync=false;S.lastSeen=Date.now();
   $("ovDisc").classList.remove("on");
   renderPhaseFromState();
+  if(S.phase==="game"&&S.pendingAdjudication)showAdjudication();
+  else if(S.phase==="game"&&d.adjudicatingGuestGuess&&S.pendingGuess)
+    showBanner("🤔 朋友判斷緊…","你估「"+S.pendingGuess+"」，同答案好接近，等朋友判斷接唔接受…","",
+      {key:"guess-pending-"+S.round+"-"+normalizeGuess(S.pendingGuess),dedupe:true,persist:true});
   /* Resend anything of mine the host never received while I was away. */
   if(S.phase==="game"&&S.waitingAnswer&&S.pendingQuestion&&!d.pendingGuestQuestion)
     send({type:"ask",q:S.pendingQuestion});
@@ -1441,17 +1628,18 @@ function renderPhaseFromState(){
   else if(S.phase==="game"){
     show("scr-game");
     $("freeNote").value=S.freeNote||"";
-    if(S.pendingOppQuestion){
-      $("oppQuestionTxt").textContent=S.pendingOppQuestion;
-      $("answerCard").style.display="block";
-    }else $("answerCard").style.display="none";
     renderGame();
+    if(S.pendingOppQuestion)promptAnswer();
+    else{clearAnswerPrompt();
+      if(S.myTurn&&!S.meDone&&!S.waitingAnswer)
+        promptMyTurn("resume-"+S.round+"-"+S.myQ+"-"+S.oppQ+"-"+S.myWrong+"-"+S.oppWrong,
+          "返嚟喇，到你問問題或者估答案。");}
   }
   else if(S.phase==="roundend"){
     show("scr-roundend");
     $("roundEndTitle").textContent="第 "+S.round+" 局完喇";
-    $("revealMyWord").textContent=S.myWordRevealed||"？？？";
-    $("revealOppWord").textContent=S.oppWord?S.oppWord.w:"？？？";
+    $("revealMyWord").textContent=S.myWordRevealed?wordDisplay(S.myWordRevealed):"？？？";
+    $("revealOppWord").textContent=S.oppWord?wordDisplay(S.oppWord.w,aliasesFor(S.oppWord)):"？？？";
     $("roundScoreTxt").textContent="呢局 你 "+S.myRoundScore+" 分 : "+S.oppRoundScore+" 分 朋友";
     $("totalScoreTxt").textContent="總分 你 "+S.totalMe+" : "+S.totalOpp+" "+(S.oppName||"朋友");
     $("btnNextRound").disabled=S.nextMe;
@@ -1462,6 +1650,7 @@ function renderPhaseFromState(){
     var winner=S.totalMe>S.totalOpp?"🎉 你贏咗！":(S.totalMe<S.totalOpp?"😅 朋友贏咗":"🤝 打和！");
     $("finalWinner").textContent=winner;
     $("finalScoreTxt").textContent="你 "+S.totalMe+" 分 : "+S.totalOpp+" 分 "+(S.oppName||"朋友");
+    updateFinalReveal();
     $("btnRematch").disabled=S.rematchMe;
     $("rematchStatus").textContent=S.rematchMe?"等朋友同意再嚟一場…":"";
   }
@@ -1488,6 +1677,7 @@ function restoreSession(){
   $("nickInput").value=S.myName||"";
   $("codeInput").value=S.roomCode;
   renderPhaseFromState();
+  if(S.phase==="game"&&S.pendingAdjudication)showAdjudication();
   toast("返嚟喇，重新連線緊…");
   connectRelay(function(){
     S.connecting=false;setBusy(false);
@@ -1554,10 +1744,8 @@ function onMessage(d){
       if(S.phase!=="game"||S.oppDone)break;
       if(S.pendingOppQuestion===String(d.q||"").slice(0,60))break;
       S.pendingOppQuestion=String(d.q||"").slice(0,60);
-      $("oppQuestionTxt").textContent=S.pendingOppQuestion;
-      $("answerCard").style.display="block";
-      $("turnBar").textContent="朋友問你問題，答佢啦！";
-      showBanner("❓ 朋友問你問題","「"+S.pendingOppQuestion+"」— 撳下面答佢");
+      $("turnBar").textContent="👉 到你答問題啦！";
+      promptAnswer();
       break;
     case "answer":
       if(S.phase==="game"&&S.waitingAnswer&&S.pendingQuestion)
@@ -1567,26 +1755,55 @@ function onMessage(d){
       /* opponent guesses their word; I can see it, so I validate */
       if(S.phase!=="game")break;
       if(S.lastGuessResultForOpp&&normalizeGuess(S.lastGuessResultForOpp.g)===normalizeGuess(d.g)){
-        send({type:"guess-result",correct:S.lastGuessResultForOpp.correct,word:null});break;
+        send({type:"guess-result",correct:S.lastGuessResultForOpp.correct,word:S.lastGuessResultForOpp.correct?(S.oppWord?S.oppWord.w:null):null});break;
       }
-      var correct=normalizeGuess(d.g)===normalizeGuess(S.oppWord?S.oppWord.w:"");
+      if(S.pendingAdjudication&&normalizeGuess(S.pendingAdjudication.g)===normalizeGuess(d.g)){
+        send({type:"guess-pending"});showAdjudication();break;
+      }
+      var correct=isCorrectGuess(d.g,S.oppWord);
+      if(!correct){
+        var nearT=nearMissTarget(d.g,S.oppWord);
+        if(nearT){
+          /* close but not exact: I can see the word, so I adjudicate.
+             Do not count wrong / pass turn until I decide. */
+          S.pendingAdjudication={g:String(d.g||""),target:nearT};
+          send({type:"guess-pending"});
+          showAdjudication();
+          renderGame();
+          break;
+        }
+      }
       S.lastGuessResultForOpp={g:String(d.g||""),correct:correct};
       send({type:"guess-result",correct:correct,word:correct?(S.oppWord?S.oppWord.w:null):null});
       if(correct){
         S.oppSolved=true;
-        recordOppActivity("🎉 朋友估啱咗：「"+String(d.g||"")+"」");
-        showBanner("🎉 朋友估啱咗！","佢估「"+String(d.g||"")+"」，啱咗。","good");
+        recordOppActivity("🎉 朋友估啱咗：「"+String(d.g||"")+"」"+
+          (normalizeGuess(d.g)!==normalizeGuess(S.oppWord.w)?"（即係「"+S.oppWord.w+"」）":""));
+        showBanner(S.meDone?"🎉 朋友估啱咗！":"👉 到你啦！朋友估啱咗",
+          "佢估「"+String(d.g||"")+"」，啱咗。"+(S.meDone?"":"到你繼續問問題或者估答案。"),"good",
+          {key:"opp-solved-"+S.round,dedupe:true,duration:8000,vibrate:[80,60,80]});
+        if(!S.meDone){S.myTurn=true;lastTurnPromptKey="opp-done-"+S.round;}
       }else{
         S.oppWrong++;
         recordOppActivity("❌ 朋友估錯咗：「"+String(d.g||"")+"」（第 "+S.oppWrong+" 次）");
-        showBanner("朋友估錯咗","佢估「"+String(d.g||"")+"」，唔啱（第 "+S.oppWrong+" 次）"+(S.meDone?"":"，到你問喇"),"bad");
         if(!S.meDone)S.myTurn=true;
+        showBanner(S.meDone?"朋友估錯咗":"👉 到你啦！朋友估錯咗",
+          "佢估「"+String(d.g||"")+"」，唔啱（第 "+S.oppWrong+" 次）。"+(S.meDone?"":"到你問問題或者估答案啦。"),"bad",
+          {key:"opp-wrong-"+S.round+"-"+S.oppWrong,dedupe:true,duration:8000,vibrate:[80,60,80]});
+        if(S.myTurn)lastTurnPromptKey="opp-wrong-"+S.round+"-"+S.oppWrong;
       }
       renderGame();
       break;
-    case "guess-result":
+    case "guess-pending":
       if(S.phase==="game"&&S.waitingAnswer&&S.pendingGuess)
+        showBanner("🤔 朋友判斷緊…","你估「"+S.pendingGuess+"」，同答案好接近，等朋友判斷接唔接受…","",
+          {key:"guess-pending-"+S.round+"-"+normalizeGuess(S.pendingGuess),dedupe:true,persist:true,vibrate:80});
+      break;
+    case "guess-result":
+      if(S.phase==="game"&&S.waitingAnswer&&S.pendingGuess){
+        hideBanner();
         applyMyGuessResult(!!d.correct,d.word||null);
+      }
       break;
     case "hint-req":
       /* guest asks for a hint about the guest's word (host sees it) */
@@ -1606,16 +1823,18 @@ function onMessage(d){
     case "giveup":
       S.oppGaveUp=true;
       recordOppActivity("🏳️ 朋友投降咗呢局");
-      showBanner("🏳️ 朋友投降咗","呢局佢放棄咗"+(S.meDone?"":"，到你繼續估"));
+      showBanner(S.meDone?"🏳️ 朋友投降咗":"👉 到你啦！朋友投降咗",
+        "呢局佢放棄咗。"+(S.meDone?"":"到你繼續問問題或者估答案。"),"",
+        {key:"opp-done-"+S.round,dedupe:true,duration:8000,vibrate:[80,60,80]});
       /* reveal opponent's word to them */
       if(S.oppWord)send({type:"reveal",word:S.oppWord.w});
-      if(!S.meDone)S.myTurn=true;
+      if(!S.meDone){S.myTurn=true;lastTurnPromptKey="opp-done-"+S.round;}
       renderGame();
       break;
     case "reveal":
       S.myWordRevealed=String(d.word||"");
       if(S.phase==="game")renderGame();
-      if(S.phase==="roundend")$("revealMyWord").textContent=S.myWordRevealed;
+      if(S.phase==="roundend"||S.phase==="final"){$("revealMyWord").textContent=wordDisplay(S.myWordRevealed);updateFinalReveal();}
       break;
     case "round-done":
       S.oppDone=true;S.oppSolved=!!d.solved;
@@ -1625,6 +1844,8 @@ function onMessage(d){
       S.oppWrong=(typeof d.wrong==="number")?d.wrong:S.oppWrong;
       if(!S.meDone)S.myTurn=true;
       renderGame();
+      if(S.myTurn&&!S.meDone)promptMyTurn("opp-done-"+S.round,
+        "朋友完成呢局喇，到你繼續問問題或者估答案。");
       maybeRoundEnd();
       break;
     case "next":
