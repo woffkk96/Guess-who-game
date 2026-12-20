@@ -187,7 +187,7 @@ input[type=text]:focus{border-color:var(--sky)}
       </div>
       <div class="err" id="homeErr"></div>
     </div>
-    <div class="build">v1.3 · 2026-12-20</div>
+    <div class="build">v1.4 · 2026-12-20</div>
   </section>
 
   <!-- LOBBY -->
@@ -216,9 +216,10 @@ input[type=text]:focus{border-color:var(--sky)}
       <div class="spinner" id="lobbySpin" style="display:none"></div>
       <div class="statusline" id="lobbyStatus"></div>
       <div class="err" id="lobbyErr"></div>
+      <button class="btn ghost mt" id="btnKickLobby" style="display:none;background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">🚪 踢走朋友，重新等入房</button>
       <button class="btn ghost mt" id="btnLeaveLobby" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">← 離開房間</button>
     </div>
-    <div class="build">v1.3 · 2026-12-20</div>
+    <div class="build">v1.4 · 2026-12-20</div>
   </section>
 
   <!-- PICK -->
@@ -293,8 +294,10 @@ input[type=text]:focus{border-color:var(--sky)}
 <div class="overlay" id="ovDisc"><div class="sheet">
   <h2>🔌 連線斷咗</h2>
   <p class="sub" id="discMsg">同對方嘅連線中斷咗。可能係對方閂咗頁面、轉咗網絡，或者手機鎖咗屏太耐。</p>
-  <p class="sub">想再玩：返主頁重新開房／入房，用新房間碼再連過。</p>
-  <button class="btn primary" id="btnDiscHome">返主頁重新開始</button>
+  <p class="sub">如果朋友只係切咗去其他 app，返嚟遊戲頁面就會自動恢復，呢個畫面會自己消失。房主亦可以踢走冇反應嘅朋友，用返同一房間碼等佢再入。</p>
+  <button class="btn primary" id="btnDiscWait">再等一陣</button>
+  <button class="btn coral mt8" id="btnDiscKick" style="display:none">🚪 踢走朋友，重新等入房</button>
+  <button class="btn ghost mt8" id="btnDiscHome">離開房間，返主頁</button>
 </div></div>
 
 <div class="toast" id="toast"></div>
@@ -421,7 +424,8 @@ function freshState(mode){
     remaining:{},myAsked:{},history:[],guessMode:false,pendingGuess:null,
     waitingAnswer:false,turnSeq:0,seenMsg:{},lastAskSeq:-1,
     rematchMe:false,rematchOpp:false,
-    botSecret:null,botRemaining:{},botAsked:{},botTimer:null,gameOver:false};
+    botSecret:null,botRemaining:{},botAsked:{},botTimer:null,gameOver:false,
+    oppId:null,myId:'',key:null,topic:'',clients:[],lastSeen:0,hbTimer:null,helloTimer:null,ignoredIds:{},leaving:false};
 }
 function show(id){
   ["scr-home","scr-lobby","scr-pick","scr-board"].forEach(function(x){$(x).classList.toggle("on",x===id);});
@@ -552,8 +556,18 @@ function decryptMsg(str){
 }
 function handleRelayMsg(d){
   if(!S||!d||!d.type||d.from===S.myId)return;
+  if(S.leaving)return;
+  /* Stale sender from a previous opponent (left/kicked): always ignore,
+     even a delayed hello, so they cannot reclaim the room. A rejoining
+     friend arrives with a fresh sender id and is accepted below. */
+  if(S.ignoredIds&&S.ignoredIds[d.from])return;
   if(S.oppId&&d.from!==S.oppId)return; /* room already has two players */
+  /* Only a hello can establish a (new) opponent. */
+  if(!S.oppId&&d.type!=="hello")return;
+  if(d.type==="bye"){onOpponentLeave();return;}
+  if(d.type==="kicked"){onKicked();return;}
   S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on"); /* any sign of life clears it */
   if(d.type==="ping")return;
   if(d.type==="hello"){
     var isNew=!S.oppId;
@@ -571,16 +585,29 @@ function handleRelayMsg(d){
   }
   onMessage(d);
 }
+function heartbeatTick(){
+  if(!S||!S.connected)return;
+  send({type:"ping"});
+  if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver&&!document.hidden){
+    updateDiscButtons();
+    $("ovDisc").classList.add("on");
+  }else if(S.lastSeen&&Date.now()-S.lastSeen<=35000){
+    $("ovDisc").classList.remove("on");
+  }
+}
 function startHeartbeat(){
   if(S.hbTimer)clearInterval(S.hbTimer);
-  S.hbTimer=setInterval(function(){
-    if(!S||!S.connected)return;
-    send({type:"ping"});
-    if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver){
-      $("ovDisc").classList.add("on");
-    }
-  },5000);
+  S.hbTimer=setInterval(heartbeatTick,5000);
 }
+/* Phones throttle timers in background, so pings stall and the other
+   side may look "disconnected". On return, grant a fresh grace period,
+   ping immediately, and clear any stale disconnect overlay. */
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden||!S||!S.connected)return;
+  S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on");
+  send({type:"ping"});
+});
 function cleanupRelay(){
   if(!S)return;
   if(S.hbTimer){clearInterval(S.hbTimer);S.hbTimer=null;}
@@ -636,13 +663,13 @@ $("btnJoin").addEventListener("click",function(){
 });
 var msgCounter=0;
 function send(obj){
-  if(!S||!S.clients||!S.clients.length)return;
-  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping")return;
+  if(!S||!S.clients||!S.clients.length)return Promise.resolve();
+  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping"&&obj.type!=="bye")return Promise.resolve();
   obj.mid=(S.mode==="online-host"?"h":"g")+(++msgCounter)+"-"+Date.now()+"-"+Math.floor(Math.random()*1e6);
   obj.from=S.myId;
-  var topic=S.topic;
-  encryptMsg(obj).then(function(payload){
-    (S.clients||[]).forEach(function(c){
+  var topic=S.topic,clients=S.clients;
+  return encryptMsg(obj).then(function(payload){
+    (clients||[]).forEach(function(c){
       if(c.connected){try{c.publish(topic,payload,{qos:1});}catch(e){}}
     });
   }).catch(function(){});
@@ -650,6 +677,7 @@ function send(obj){
 function onDisconnect(){
   if(!S||S.mode==="solo")return;
   if(S.phase==="home"||S.gameOver)return;
+  updateDiscButtons();
   $("ovDisc").classList.add("on");
 }
 
@@ -660,6 +688,10 @@ function enterLobby(){
   $("roomCodeTxt").textContent=S.roomCode;
   $("lobbyErr").classList.remove("on");
   setupInviteUI();
+  if(S.mode==="online-host"&&!S.oppJoined){
+    $("lobbySpin").style.display="block";
+    $("lobbyStatus").textContent="房間開好喇！將房間碼俾朋友，等佢入房…";
+  }
   updateLobby();
 }
 function lobbyError(msg){var e=$("lobbyErr");e.textContent=msg;e.classList.add("on");}
@@ -679,6 +711,7 @@ function updateLobby(){
     $("oppState").textContent="未入房";
     $("boxOpp").classList.remove("ready");
   }
+  $("btnKickLobby").style.display=(S.mode==="online-host"&&S.oppJoined)?"block":"none";
   $("btnReady").disabled=!S.oppJoined||S.meReady;
   $("btnReady").textContent=S.meReady?"✅ 你準備好喇":"✋ 我準備好喇";
 }
@@ -801,16 +834,98 @@ function copyInviteFallback(internal,prefix){
     else inviteFeedback("❌ 分享同複製都唔得，請長撳複製呢段："+txt,false);
   });
 }
-$("btnLeaveLobby").addEventListener("click",goHome);
-$("btnDiscHome").addEventListener("click",function(){$("ovDisc").classList.remove("on");goHome();});
-$("btnQuitResult").addEventListener("click",function(){$("ovResult").classList.remove("on");goHome();});
 function goHome(){
   if(S){
     if(S.botTimer)clearTimeout(S.botTimer);
     cleanupRelay();
   }
-  S=null;setBusy(false);show("scr-home");
+  S=null;setBusy(false);
+  $("ovDisc").classList.remove("on");
+  $("ovResult").classList.remove("on");
+  show("scr-home");
 }
+/* Clear everything about the opponent and the match, keeping my room
+   (host) so a friend can join again with the same room code. The old
+   sender id is blocklisted: delayed messages from it are ignored. */
+function clearOpponentState(){
+  if(S.oppId)S.ignoredIds[S.oppId]=true;
+  S.oppId=null;S.connected=false;S.oppJoined=false;S.oppName="";
+  S.meReady=false;S.oppReady=false;
+  S.round=1;S.scoreMe=0;S.scoreOpp=0;
+  S.mySecret=null;S.oppSecret=null;S.pickSel=null;
+  S.iPicked=false;S.oppPicked=false;
+  S.remaining={};S.myAsked={};S.history=[];S.guessMode=false;
+  S.pendingGuess=null;S.waitingAnswer=false;S.lastAskSeq=-1;
+  S.rematchMe=false;S.rematchOpp=false;S.gameOver=false;S.lastSeen=0;
+  $("ovDisc").classList.remove("on");
+  $("ovResult").classList.remove("on");
+}
+function hostBackToWaiting(msg){
+  clearOpponentState();
+  enterLobby();
+  $("lobbyStatus").textContent="朋友已離開房間，等緊新朋友入房…房間碼不變，邀請照用得。";
+  toast(msg);
+}
+/* Opponent explicitly left (bye). Host: free the room for rejoin.
+   Guest: host left, room is dissolved, back home. */
+function onOpponentLeave(){
+  if(!S)return;
+  if(S.mode==="online-host"){
+    hostBackToWaiting("👋 朋友已離開房間，已將佢移出。朋友想再入，用返同一條邀請 link 就得。");
+  }else{
+    goHome();
+    homeError("👋 朋友已離開，房間已解散。想再玩就開新房，或者入朋友新俾你嘅房間碼。");
+  }
+}
+function onKicked(){
+  if(!S||S.mode!=="online-guest")return;
+  goHome();
+  homeError("🚪 你已被移出房間。房主重新等緊朋友入房，想再入用返同一條邀請 link 就得。");
+}
+/* Host manually removes a silent/stuck opponent and waits again. */
+function kickOpponent(){
+  if(!S||S.mode!=="online-host"||!S.oppId)return;
+  send({type:"kicked"});
+  hostBackToWaiting("🚪 已踢走朋友，房間已清空。朋友想再入，用返同一條邀請 link 就得。");
+}
+function updateDiscButtons(){
+  $("btnDiscKick").style.display=(S&&S.mode==="online-host"&&S.oppId)?"block":"none";
+}
+/* Explicit leave: tell the other side first (best effort), then reset
+   locally to home so the same room code can be rejoined immediately. */
+function leaveRoom(){
+  if(!S){goHome();return;}
+  if(S.mode==="solo"||!S.oppId){goHome();return;}
+  if(S.leaving)return;
+  S.leaving=true;
+  var leavingState=S;
+  setBusy(true);
+  toast("離開緊房間…");
+  var done=false;
+  function finish(){
+    if(done)return;done=true;
+    if(S===leavingState)goHome();else setBusy(false);
+  }
+  var p;
+  try{p=send({type:"bye"});}catch(e){p=null;}
+  Promise.resolve(p).then(function(){setTimeout(finish,250);},function(){setTimeout(finish,250);});
+  setTimeout(finish,900); /* never get stuck leaving */
+}
+/* Closing the page: best-effort bye so the other side frees the room.
+   Skip bfcache freezes (persisted) — the page may come back. */
+window.addEventListener("pagehide",function(e){
+  if(e&&e.persisted)return;
+  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
+});
+window.addEventListener("beforeunload",function(){
+  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
+});
+$("btnLeaveLobby").addEventListener("click",leaveRoom);
+$("btnDiscHome").addEventListener("click",leaveRoom);
+$("btnDiscWait").addEventListener("click",function(){$("ovDisc").classList.remove("on");if(S)S.lastSeen=Date.now();});
+$("btnDiscKick").addEventListener("click",kickOpponent);
+$("btnKickLobby").addEventListener("click",kickOpponent);
+$("btnQuitResult").addEventListener("click",leaveRoom);
 
 /* ================= solo ================= */
 $("btnSolo").addEventListener("click",function(){
