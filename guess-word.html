@@ -68,6 +68,17 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
 .toast.on{opacity:1;transform:translateX(-50%)}
 .scorebig{font-size:34px;font-weight:900;text-align:center}
 .chosencats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.banner{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%) translateY(-16px);width:min(94vw,500px);background:var(--ink);color:#fff;border-radius:18px;padding:14px 18px;z-index:70;opacity:0;pointer-events:none;transition:.25s;box-shadow:0 10px 30px rgba(34,34,59,.35);cursor:pointer}
+.banner.on{opacity:1;transform:translateX(-50%);pointer-events:auto}
+.banner .bt{font-weight:900;font-size:19px}
+.banner .bm{font-size:16px;margin-top:2px;word-break:break-all}
+.banner.good{background:#0d7a52}.banner.bad{background:#b03a3a}
+.inputrow{display:flex;gap:8px;align-items:stretch}
+.inputrow input[type=text],.inputrow textarea{flex:1;min-width:0}
+.micbtn{flex:0 0 56px;border:2px solid #e3e3ef;background:#fff;border-radius:14px;font-size:24px;cursor:pointer;font-family:inherit}
+.micbtn.listening{background:#ffe1e1;border-color:var(--bad);animation:sp 1.2s linear infinite}
+.activity{list-style:none;margin:0;padding:0}
+.activity li{border-bottom:1px solid #eeeef5;padding:8px 2px;font-size:16px;line-height:1.5}
 .chosencats span{background:#ffe9e9;border:2px solid var(--accent);border-radius:999px;padding:10px 16px;font-weight:900;font-size:18px}
 </style>
 </head>
@@ -98,7 +109,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
       <li>隨時可以估答案：估啱得分，問得越少、用越少提示，分越高。估錯最多 3 次。</li>
     </ol>
   </div>
-  <div class="build">v1.0 · 2026-12-20</div>
+  <div class="build">v1.1 · 2026-12-20</div>
 </section>
 
 <!-- LOBBY -->
@@ -126,7 +137,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <button class="btn teal" id="btnReady" type="button" disabled>✋ 我準備好喇</button>
     <button class="btn ghost" id="btnLeaveLobby" type="button">← 離開房間</button>
   </div>
-  <div class="build">v1.0 · 2026-12-20</div>
+  <div class="build">v1.1 · 2026-12-20</div>
 </section>
 
 <!-- VOTE -->
@@ -169,6 +180,13 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     </div>
   </div>
 
+  <div class="card" id="activityCard" style="background:#eef4ff">
+    <b>👀 對方動態</b>
+    <p class="muted" id="oppStatus" style="margin:6px 0">朋友估錯 0 / 3 · 用提示 0 次 · 進行中</p>
+    <ul class="activity" id="oppActivity"></ul>
+    <p class="muted" id="oppActivityEmpty">朋友估答案、用提示或者投降，呢度會即刻記錄。</p>
+  </div>
+
   <div class="card" id="answerCard" style="display:none;background:#fff3cd">
     <div class="center muted">朋友問你（關於佢要估嘅詞）：</div>
     <div class="bigword" style="font-size:26px" id="oppQuestionTxt"></div>
@@ -181,11 +199,11 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
 
   <div class="card" id="askCard">
     <label for="qInput">問一條是非題</label>
-    <input type="text" id="qInput" maxlength="60" placeholder="例如：係咪可以食嘅？">
+    <div class="inputrow"><input type="text" id="qInput" maxlength="60" placeholder="例如：係咪可以食嘅？"><button class="micbtn" id="btnMicQ" type="button" aria-label="語音輸入問題" title="語音輸入">🎤</button></div>
     <div class="chips" id="presetChips"></div>
     <button class="btn" id="btnAsk" type="button">❓ 問問題</button>
     <label for="guessInput" style="margin-top:14px">估答案</label>
-    <input type="text" id="guessInput" maxlength="30" placeholder="打你估嘅詞">
+    <div class="inputrow"><input type="text" id="guessInput" maxlength="30" placeholder="打你估嘅詞"><button class="micbtn" id="btnMicGuess" type="button" aria-label="語音輸入答案" title="語音輸入">🎤</button></div>
     <button class="btn teal" id="btnGuess" type="button">🎯 就係佢！</button>
     <div class="row">
       <button class="btn ghost small" id="btnHint" type="button">💡 提示（扣分）</button>
@@ -199,7 +217,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <ul class="notes" id="notesList"></ul>
     <p class="muted" id="notesEmpty">未問過問題，問咗會自動記低喺度。</p>
     <label for="freeNote" style="margin-top:12px">自己寫低嘅嘢</label>
-    <textarea id="freeNote" rows="3" placeholder="例如：應該係食物，唔係生果…"></textarea>
+    <div class="inputrow"><textarea id="freeNote" rows="3" placeholder="例如：應該係食物，唔係生果…"></textarea><button class="micbtn" id="btnMicNote" type="button" aria-label="語音輸入筆記" title="語音輸入">🎤</button></div>
   </div>
 </section>
 
@@ -253,6 +271,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
   </div>
 </div>
 
+<div class="banner" id="banner" role="alert"><div class="bt" id="bannerTitle"></div><div class="bm" id="bannerMsg"></div></div>
 <div class="toast" id="toast"></div>
 <script>
 "use strict";
@@ -281,7 +300,56 @@ var WORD_BANK={
 "節日習俗":[["農曆新年","派利是，拜年食年糕"],["聖誕節","聖誕老人派禮物，聖誕樹"],["中秋節","食月餅玩燈籠，賞月"],["端午節","食糭，扒龍舟"],["清明節","掃墓拜山"],["重陽節","登高，拜山"],["情人節","二月十四，送朱古力花"],["萬聖節","扮鬼扮馬，攞糖"],["復活節","復活蛋，兔仔"],["母親節","送花俾媽媽"],["父親節","多謝爸爸"],["生日","食蛋糕吹蠟燭許願"],["婚禮","結婚擺酒，派帖"],["滿月酒","BB出世一個月擺酒"],["冬至","做冬食湯圓，一家人食飯"],["元宵節","食湯圓，燈會"],["七夕","牛郎織女，中國情人節"],["除夕","年三十晚，倒數迎新年"],["開年飯","新年後第一餐飯"],["派利是","新年俾紅包晚輩"]]
 };
 var CATEGORIES=Object.keys(WORD_BANK);
-var PRESET_QUESTIONS=["係咪可以食嘅？","係咪有生命嘅？","係咪喺屋企見到？","係咪好大件？","係咪要俾錢買？","係咪同人有關？","係咪喺香港見到？","係咪用電嘅？"];
+/* Preset questions: [question, tag]. Ordered broad -> specific per
+   category. Suggestions adapt to category, already-asked questions,
+   the last answer (same-tag follow-ups after 係, other tags after
+   唔係) and game phase (broad early, specific late). */
+var GENERIC_QUESTIONS=[["係咪喺香港好常見？","地方"],["係咪要俾錢買？","價值"],["係咪好大件？","大小"],["係咪細細件可以拎住？","大小"],["係咪用電嘅？","用途"],["係咪小朋友都識？","人物"],["係咪好貴？","價值"],["係咪喺屋企見到？","地方"]];
+var CAT_QUESTIONS={
+"食物":[["係咪甜嘅？","味道"],["係咪鹹嘅？","味道"],["係咪熱食嘅？","食法"],["係咪凍食嘅？","食法"],["係咪主食？","種類"],["係咪小食／街頭小食？","種類"],["係咪要煮先食得？","食法"],["係咪生果？","種類"],["係咪飲品？","種類"],["係咪茶餐廳有得食？","地方"],["係咪外國菜？","地方"],["係咪辣嘅？","味道"]],
+"動物":[["係咪哺乳類動物？","種類"],["係咪識飛？","能力"],["係咪住喺水入面？","棲息"],["係咪住喺陸地？","棲息"],["係咪食肉嘅？","食性"],["係咪食草嘅？","食性"],["係咪好大隻？","大小"],["係咪可以做寵物？","人物"],["係咪夜晚先出嚟？","習性"],["係咪有四隻腳？","外形"],["係咪有毛？","外形"],["係咪香港見到？","地方"]],
+"電影":[["係咪香港電影？","地方"],["係咪外國電影？","地方"],["係咪動畫片？","種類"],["係咪喜劇？","種類"],["係咪動作片？","種類"],["係咪愛情片？","種類"],["係咪有超級英雄？","內容"],["係咪系列電影（有續集）？","形式"],["係咪舊片（2000年前）？","年代"],["係咪小朋友啱睇？","人物"],["主角係咪男？","人物"],["係咪真人真事改編？","內容"]],
+"明星":[["係咪男明星？","性別"],["係咪女明星？","性別"],["係咪歌手？","職業"],["係咪演員？","職業"],["係咪香港人？","地方"],["係咪台灣人？","地方"],["係咪仲活躍緊？","年代"],["係咪老一輩明星？","年代"],["係咪識跳舞？","能力"],["係咪拍過電影？","作品"],["係咪出過唱片？","作品"],["係咪功夫明星？","職業"]],
+"動漫角色":[["係咪人類角色？","種類"],["係咪動物角色？","種類"],["係咪日本動漫？","地方"],["係咪美國卡通？","地方"],["係咪主角？","角色"],["係咪小朋友角色？","角色"],["係咪識魔法／超能力？","能力"],["係咪機械人？","種類"],["係咪有出周邊公仔？","作品"],["係咪舊卡通（細個睇嗰啲）？","年代"],["係咪男角色？","性別"],["係咪女角色？","性別"]],
+"遊戲":[["係咪電子遊戲？","種類"],["係咪手機遊戲？","平台"],["係咪要用遊戲機玩？","平台"],["係咪棋牌類遊戲？","種類"],["係咪多人一齊玩？","玩法"],["係咪一個人玩？","玩法"],["係咪要擲骰仔？","玩法"],["係咪日本遊戲？","地方"],["係咪好舊嘅經典遊戲？","年代"],["係咪小朋友都玩？","人物"],["係咪要上網玩？","平台"],["係咪鬥快／鬥反應？","玩法"]],
+"音樂":[["係咪樂器？","種類"],["係咪要吹嘅樂器？","奏法"],["係咪弦樂器？","奏法"],["係咪打擊樂器？","奏法"],["係咪中國樂器？","地方"],["係咪西洋樂器？","地方"],["係咪一種音樂風格？","種類"],["係咪同唱歌有關？","種類"],["係咪要插電？","用途"],["係咪好大件？","大小"],["係咪小朋友學嘅樂器？","人物"],["係咪舞台表演見到？","地方"]],
+"運動":[["係咪球類運動？","種類"],["係咪水上運動？","場地"],["係咪室內運動？","場地"],["係咪戶外運動？","場地"],["係咪要組隊玩？","玩法"],["係咪一個人玩到？","玩法"],["係咪奧運項目？","賽事"],["係咪要用拍？","器材"],["係咪要著特別裝備？","器材"],["係咪冬天玩嘅？","季節"],["係咪武術類？","種類"],["係咪好多人喺香港玩？","地方"]],
+"職業":[["係咪要著制服？","外形"],["係咪喺醫院做嘢？","地方"],["係咪喺學校做嘢？","地方"],["係咪要對住客人？","工作"],["係咪坐辦公室？","地方"],["係咪戶外工作？","地方"],["係咪要考牌／專業資格？","要求"],["係咪體力勞動？","工作"],["係咪同藝術有關？","種類"],["係咪公務員？","種類"],["係咪小朋友大個想做？","人物"],["係咪要輪班／夜更？","工作"]],
+"地點":[["係咪喺港島？","地區"],["係咪喺九龍？","地區"],["係咪喺新界／離島？","地區"],["係咪旅遊景點？","種類"],["係咪購物區？","種類"],["係咪近海？","環境"],["係咪有沙灘？","環境"],["係咪主題公園？","種類"],["係咪廟宇？","種類"],["係咪搭地鐵去到？","交通"],["係咪夜晚好熱鬧？","時間"],["係咪外國遊客多？","人物"]],
+"國家城市":[["係咪亞洲地方？","地區"],["係咪歐洲地方？","地區"],["係咪一個國家？","種類"],["係咪一個城市？","種類"],["係咪講英文？","語言"],["係咪冬天落雪？","天氣"],["係咪好熱？","天氣"],["係咪近香港（飛機幾粒鐘）？","距離"],["係咪有出名地標？","景點"],["係咪海島地方？","環境"],["係咪香港人成日去旅行？","人物"],["係咪用歐元？","貨幣"]],
+"交通工具":[["係咪喺路面行？","場地"],["係咪喺水上面行？","場地"],["係咪飛上天？","場地"],["係咪公共交通？","種類"],["係咪私人車輛？","種類"],["係咪要入油？","能源"],["係咪用電行？","能源"],["係咪有轆？","外形"],["係咪載好多人？","載客"],["係咪香港見到？","地方"],["係咪要考牌先揸得？","要求"],["係咪緊急服務車輛？","種類"]],
+"科技產品":[["係咪人手一部嗰啲？","普及"],["係咪用嚟打機？","用途"],["係咪用嚟影相？","用途"],["係咪用嚟聽歌？","用途"],["係咪戴喺身上面？","外形"],["係咪有螢幕？","外形"],["係咪要叉電？","能源"],["係咪屋企會有？","地方"],["係咪好貴？","價值"],["係咪出街帶住用？","用途"],["係咪同電腦有關？","種類"],["係咪新科技（近幾年先興）？","年代"]],
+"家居用品":[["係咪喺客廳用？","地方"],["係咪喺廚房用？","地方"],["係咪喺睡房用？","地方"],["係咪喺洗手間用？","地方"],["係咪電器？","種類"],["係咪用嚟瞓覺／休息？","用途"],["係咪用嚟清潔？","用途"],["係咪好大件？","大小"],["係咪每日都用？","頻率"],["係咪用嚟煮嘢食？","用途"],["係咪軟綿綿？","質感"],["係咪要用水？","用途"]],
+"品牌":[["係咪科技品牌？","種類"],["係咪運動品牌？","種類"],["係咪飲食品牌？","種類"],["係咪名牌奢侈品？","價值"],["係咪日本品牌？","地方"],["係咪美國品牌？","地方"],["係咪賣衫鞋？","產品"],["係咪賣食物飲品？","產品"],["係咪香港有分店？","地方"],["係咪小朋友都識？","人物"],["係咪logo好易認？","外形"],["係咪賣車？","產品"]],
+"歷史人物":[["係咪中國人？","地方"],["係咪外國人？","地方"],["係咪皇帝／領袖？","身分"],["係咪科學家／發明家？","職業"],["係咪藝術家／作家？","職業"],["係咪古代人物？","年代"],["係咪近代人物（近200年）？","年代"],["係咪打仗好勁？","能力"],["係咪男？","性別"],["係咪女？","性別"],["係咪課本入面有教？","作品"],["係咪同戰爭有關？","事蹟"]],
+"自然天氣":[["係咪天上面嘅嘢？","種類"],["係咪天氣現象？","種類"],["係咪自然災害？","種類"],["係咪夜晚先見到？","時間"],["係咪日頭見到？","時間"],["係咪同水有關？","元素"],["係咪香港會發生？","地方"],["係咪好危險？","危險"],["係咪冬天先有？","季節"],["係咪夏天先有？","季節"],["係咪地上面嘅自然景觀？","種類"],["係咪摸得到？","質感"]],
+"身體部位":[["係咪喺頭上面？","位置"],["係咪喺手腳上面？","位置"],["係咪身體入面嘅器官？","位置"],["係咪用嚟感官（睇聽聞）？","用途"],["係咪有兩隻／一對？","數量"],["係咪十隻？","數量"],["係咪要成日清潔？","護理"],["係咪會痛？","感覺"],["係咪睇得到？","外形"],["係咪同食嘢有關？","用途"],["係咪同行路有關？","用途"],["係咪頭髮指甲嗰類？","種類"]],
+"學校用品":[["係咪用嚟寫字？","用途"],["係咪用嚟畫畫？","用途"],["係咪放喺書包入面？","地方"],["係咪老師用嘅？","人物"],["係咪學生用嘅？","人物"],["係咪紙類用品？","種類"],["係咪考試嗰陣用？","時間"],["係咪要著／戴喺身？","外形"],["係咪電子產品？","種類"],["係咪每日返學都帶？","頻率"],["係咪用嚟計數？","用途"],["係咪用嚟量度？","用途"]],
+"節日習俗":[["係咪中國傳統節日？","種類"],["係咪西方節日？","種類"],["係咪要食特定食物？","習俗"],["係咪要派嘢俾人？","習俗"],["係咪同家人一齊過？","人物"],["係咪放假嘅節日？","假期"],["係咪冬天嘅節日？","季節"],["係咪春天嘅節日？","季節"],["係咪要拜神／拜山？","習俗"],["係咪情侶節日？","人物"],["係咪小朋友最開心？","人物"],["係咪要著新衫？","習俗"]]
+};
+function suggestQuestions(cat,asked,lastQA,questionCount){
+  var pool=(CAT_QUESTIONS[cat]||[]).concat(GENERIC_QUESTIONS);
+  var askedSet={};
+  (asked||[]).forEach(function(q){askedSet[normalizeGuess(q)]=true;});
+  var lastTag=null;
+  if(lastQA){for(var i=0;i<pool.length;i++)if(pool[i][0]===lastQA.q)lastTag=pool[i][1];}
+  var scored=[];
+  pool.forEach(function(item,idx){
+    if(askedSet[normalizeGuess(item[0])])return;
+    var score=0;
+    /* phase: early broad (front of list), late specific (back) */
+    var frac=pool.length>1?idx/(pool.length-1):0;
+    score+=(questionCount>=8?frac:1-frac)*2;
+    if(lastQA&&lastTag){
+      if(lastQA.ans==="係"&&item[1]===lastTag)score+=5;       /* narrow down same area */
+      else if(lastQA.ans==="唔係"&&item[1]!==lastTag)score+=3; /* try other areas */
+      else if(lastQA.ans==="唔係"&&item[1]===lastTag)score-=3;
+    }
+    scored.push({q:item[0],score:score,idx:idx});
+  });
+  scored.sort(function(a,b){return b.score-a.score||a.idx-b.idx;});
+  return scored.slice(0,6).map(function(x){return x.q;});
+}
 var MAX_QUESTIONS=20, MAX_WRONG=3, MAX_HINTS=3;
 
 /* ================= pure logic (unit-testable) ================= */
@@ -346,7 +414,7 @@ function freshState(mode){
     myQ:0,oppQ:0,myWrong:0,oppWrong:0,myHints:0,oppHints:0,
     meSolved:false,oppSolved:false,meDone:false,oppDone:false,
     meGaveUp:false,oppGaveUp:false,
-    notes:[],hintsShown:[],hintPopupAt:{},
+    notes:[],hintsShown:[],hintPopupAt:{},oppActivity:[],lastQA:null,
     myRoundScore:0,oppRoundScore:0,
     nextMe:false,nextOpp:false,rematchMe:false,rematchOpp:false,
     seenMsg:{},clients:[],myId:null,oppId:null,lastSeen:0,
@@ -363,6 +431,18 @@ function toast(msg){
   var t=$("toast");t.textContent=msg;t.classList.add("on");
   clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.classList.remove("on");},2800);
 }
+var bannerTimer=null;
+function showBanner(title,msg,kind){
+  var b=$("banner");
+  $("bannerTitle").textContent=title;
+  $("bannerMsg").textContent=msg||"";
+  b.className="banner on"+(kind?" "+kind:"");
+  if(navigator.vibrate){try{navigator.vibrate(80);}catch(e){}}
+  clearTimeout(bannerTimer);
+  bannerTimer=setTimeout(hideBanner,5500);
+}
+function hideBanner(){$("banner").classList.remove("on");}
+$("banner").addEventListener("click",hideBanner);
 function esc(s){return String(s).replace(/[&<>"']/g,function(m){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m];});}
 function homeError(msg){var e=$("homeErr");e.textContent=msg;e.classList.add("on");}
 function clearHomeError(){$("homeErr").classList.remove("on");}
@@ -463,6 +543,7 @@ function handleRelayMsg(d){
   if(!S||!d||!d.type||d.from===S.myId)return;
   if(S.oppId&&d.from!==S.oppId)return;
   S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on"); /* any sign of life clears it */
   if(d.type==="ping")return;
   if(d.type==="hello"){
     var isNew=!S.oppId;
@@ -480,15 +561,33 @@ function handleRelayMsg(d){
   }
   onMessage(d);
 }
+function heartbeatTick(){
+  if(!S||!S.connected)return;
+  send({type:"ping"});
+  if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver&&!document.hidden){
+    $("ovDisc").classList.add("on");
+  }else if(S.lastSeen&&Date.now()-S.lastSeen<=35000){
+    $("ovDisc").classList.remove("on");
+  }
+}
 function startHeartbeat(){
   if(S.hbTimer)clearInterval(S.hbTimer);
-  S.hbTimer=setInterval(function(){
-    if(!S||!S.connected)return;
-    send({type:"ping"});
-    if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver){
-      $("ovDisc").classList.add("on");
-    }
-  },5000);
+  S.hbTimer=setInterval(heartbeatTick,5000);
+}
+/* Phones throttle timers in background, so pings stall and the other
+   side may look "disconnected". On return, grant a fresh grace period,
+   ping immediately, and clear any stale disconnect overlay. */
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden||!S||!S.connected)return;
+  S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on");
+  send({type:"ping"});
+});
+function touchConnection(){
+  if(!S||!S.connected)return;
+  S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on");
+  send({type:"ping"});
 }
 function cleanupRelay(){
   if(!S)return;
@@ -751,7 +850,7 @@ function resetRoundState(){
   S.myQ=0;S.oppQ=0;S.myWrong=0;S.oppWrong=0;S.myHints=0;S.oppHints=0;
   S.meSolved=false;S.oppSolved=false;S.meDone=false;S.oppDone=false;
   S.meGaveUp=false;S.oppGaveUp=false;
-  S.notes=[];S.hintsShown=[];S.hintPopupAt={};
+  S.notes=[];S.hintsShown=[];S.hintPopupAt={};S.oppActivity=[];S.lastQA=null;
   S.waitingAnswer=false;S.pendingQuestion="";
   S.myRoundScore=0;S.oppRoundScore=0;
   S.nextMe=false;S.nextOpp=false;
@@ -783,6 +882,7 @@ function guestStartRound(d){
   enterGame();
 }
 function enterGame(){
+  touchConnection();
   S.phase="game";
   $("freeNote").value="";
   $("qInput").value="";$("guessInput").value="";
@@ -792,11 +892,14 @@ function enterGame(){
   toast("第 "+S.round+" 局 · 範疇："+S.cat+(S.myTurn?"，你先問！":"，朋友先問"));
 }
 function renderPresets(){
+  if(!S)return;
   var box=$("presetChips");box.innerHTML="";
-  PRESET_QUESTIONS.forEach(function(q){
+  var asked=S.notes.filter(function(n){return n.kind==="qa";}).map(function(n){return n.q;});
+  if(S.pendingQuestion)asked.push(S.pendingQuestion);
+  suggestQuestions(S.cat,asked,S.lastQA,S.myQ).forEach(function(q){
     var b=document.createElement("button");
     b.type="button";b.className="chip";b.textContent=q;
-    b.addEventListener("click",function(){$("qInput").value=q;});
+    b.addEventListener("click",function(){$("qInput").value=q;$("qInput").focus();});
     box.appendChild(b);
   });
 }
@@ -824,7 +927,24 @@ function renderGame(){
   $("btnHint").disabled=S.meDone||S.myHints>=MAX_HINTS;
   $("btnHint").textContent=S.myHints>=MAX_HINTS?"💡 提示用晒":"💡 提示（扣分）"+(S.myHints?" 已用 "+S.myHints+" 次":"");
   $("btnGiveUp").disabled=S.meDone;
-  renderNotes();renderHints();
+  renderNotes();renderHints();renderActivity();renderPresets();
+}
+function oppStatusText(){
+  var st=S.oppSolved?"✅ 已估啱":(S.oppGaveUp?"🏳️ 已投降":(S.oppDone?"已完成呢局":"進行中"));
+  return (S.oppName||"朋友")+"估錯 "+S.oppWrong+" / "+MAX_WRONG+" · 用提示 "+S.oppHints+" 次 · "+st;
+}
+function renderActivity(){
+  if(!S)return;
+  $("oppStatus").textContent=oppStatusText();
+  var ul=$("oppActivity");ul.innerHTML="";
+  S.oppActivity.forEach(function(a){
+    var li=document.createElement("li");li.textContent=a;ul.appendChild(li);
+  });
+  $("oppActivityEmpty").style.display=S.oppActivity.length?"none":"block";
+}
+function recordOppActivity(text){
+  S.oppActivity.push(text);
+  renderActivity();
 }
 function renderNotes(){
   var ul=$("notesList");ul.innerHTML="";
@@ -884,7 +1004,10 @@ function checkOppOutOfQuestions(){
 }
 function afterMyAnswerReceived(ans){
   S.myQ++;
-  S.notes.push({kind:"qa",q:S.pendingQuestion,ans:ans});
+  var q=S.pendingQuestion;
+  S.notes.push({kind:"qa",q:q,ans:ans});
+  S.lastQA={q:q,ans:ans};
+  showBanner("朋友答你："+ans,"你問：「"+q+"」",ans==="係"?"good":(ans==="唔係"?"bad":""));
   S.pendingQuestion="";S.waitingAnswer=false;
   if(S.myQ>=MAX_QUESTIONS&&!S.meSolved){
     finishMyRound(false,"問夠 "+MAX_QUESTIONS+" 條都未估到");
@@ -897,6 +1020,9 @@ function afterMyAnswerReceived(ans){
     }
   }
   renderGame();
+  var items=$("notesList").children;
+  if(items.length&&items[items.length-1].scrollIntoView)
+    items[items.length-1].scrollIntoView({behavior:"smooth",block:"center"});
   maybeRoundEnd();
 }
 
@@ -988,6 +1114,7 @@ function maybeRoundEnd(){
 }
 function showRoundEnd(){
   if(S.phase==="roundend"||S.phase==="final")return;
+  touchConnection();
   S.totalMe+=S.myRoundScore;
   S.totalOpp+=S.oppRoundScore;
   if(S.round>=3){showFinal();return;}
@@ -1037,6 +1164,55 @@ function maybeRematch(){
   }
 }
 
+/* ================= voice input ================= */
+function speechRecognitionCtor(){
+  return window.SpeechRecognition||window.webkitSpeechRecognition||null;
+}
+function setupVoice(btnId,inputId,append){
+  var btn=$(btnId),input=$(inputId);
+  if(!btn||!input)return;
+  var rec=null;
+  btn.addEventListener("click",function(){
+    var Ctor=speechRecognitionCtor();
+    if(!Ctor){
+      showBanner("🎤 呢個瀏覽器唔支援語音輸入","可以用鍵盤上面嘅咪高風聽寫，或者直接打字。");
+      input.focus();
+      return;
+    }
+    if(rec){try{rec.stop();}catch(e){}return;}
+    rec=new Ctor();
+    rec.lang="zh-HK";rec.interimResults=false;rec.maxAlternatives=1;
+    btn.classList.add("listening");btn.textContent="🔴";
+    showBanner("🎤 聽緊…","講完會自動填入去，你檢查啱先好傳送。");
+    rec.onresult=function(ev){
+      var txt="";
+      try{txt=ev.results[0][0].transcript||"";}catch(e){}
+      txt=txt.trim();
+      if(txt)input.value=append&&input.value?input.value+" "+txt:txt;
+      hideBanner();
+      input.focus();
+    };
+    rec.onerror=function(ev){
+      if(ev&&(ev.error==="not-allowed"||ev.error==="service-not-allowed"))
+        showBanner("🎤 未俾咪高風權限","請喺瀏覽器設定允許呢頁用咪高風，或者用鍵盤聽寫／打字。","bad");
+      else if(ev&&ev.error==="no-speech")
+        showBanner("🎤 聽唔到你講嘢","再撳一次咪，近啲講清楚啲。");
+      else
+        showBanner("🎤 語音輸入用唔到","可以用鍵盤上面嘅咪高風聽寫，或者直接打字。","bad");
+    };
+    rec.onend=function(){
+      rec=null;btn.classList.remove("listening");btn.textContent="🎤";
+    };
+    try{rec.start();}catch(e){
+      rec=null;btn.classList.remove("listening");btn.textContent="🎤";
+      showBanner("🎤 語音輸入用唔到","可以用鍵盤上面嘅咪高風聽寫，或者直接打字。","bad");
+    }
+  });
+}
+setupVoice("btnMicQ","qInput",false);
+setupVoice("btnMicGuess","guessInput",false);
+setupVoice("btnMicNote","freeNote",true);
+
 /* ================= online messages ================= */
 function onMessage(d){
   if(!S||!d||typeof d!=="object"||!d.type)return;
@@ -1074,7 +1250,7 @@ function onMessage(d){
       $("oppQuestionTxt").textContent=S.pendingOppQuestion;
       $("answerCard").style.display="block";
       $("turnBar").textContent="朋友問你問題，答佢啦！";
-      toast("朋友問：「"+S.pendingOppQuestion+"」");
+      showBanner("❓ 朋友問你問題","「"+S.pendingOppQuestion+"」— 撳下面答佢");
       break;
     case "answer":
       if(S.phase==="game"&&S.waitingAnswer&&S.pendingQuestion)
@@ -1087,10 +1263,12 @@ function onMessage(d){
       send({type:"guess-result",correct:correct,word:correct?(S.oppWord?S.oppWord.w:null):null});
       if(correct){
         S.oppSolved=true;
-        toast("朋友估啱咗佢個詞！");
+        recordOppActivity("🎉 朋友估啱咗：「"+String(d.g||"")+"」");
+        showBanner("🎉 朋友估啱咗！","佢估「"+String(d.g||"")+"」，啱咗。","good");
       }else{
         S.oppWrong++;
-        toast("朋友估錯咗（第 "+S.oppWrong+" 次）");
+        recordOppActivity("❌ 朋友估錯咗：「"+String(d.g||"")+"」（第 "+S.oppWrong+" 次）");
+        showBanner("朋友估錯咗","佢估「"+String(d.g||"")+"」，唔啱（第 "+S.oppWrong+" 次）"+(S.meDone?"":"，到你問喇"),"bad");
         if(!S.meDone)S.myTurn=true;
       }
       renderGame();
@@ -1110,11 +1288,14 @@ function onMessage(d){
       if(!isHost())applyHint(d.level,String(d.text||""));
       break;
     case "hint-used":
+      if((d.hints||0)>S.oppHints)recordOppActivity("💡 朋友用咗第 "+d.hints+" 次提示");
       S.oppHints=d.hints||S.oppHints;
+      renderActivity();
       break;
     case "giveup":
       S.oppGaveUp=true;
-      toast("朋友投降咗呢局");
+      recordOppActivity("🏳️ 朋友投降咗呢局");
+      showBanner("🏳️ 朋友投降咗","呢局佢放棄咗"+(S.meDone?"":"，到你繼續估"));
       /* reveal opponent's word to them */
       if(S.oppWord)send({type:"reveal",word:S.oppWord.w});
       if(!S.meDone)S.myTurn=true;
