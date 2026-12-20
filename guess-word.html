@@ -109,7 +109,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
       <li>隨時可以估答案：估啱得分，問得越少、用越少提示，分越高。估錯最多 3 次。</li>
     </ol>
   </div>
-  <div class="build">v1.1 · 2026-12-20</div>
+  <div class="build">v1.2 · 2026-12-20</div>
 </section>
 
 <!-- LOBBY -->
@@ -135,9 +135,10 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <p class="center" id="lobbyStatus">等緊朋友入房…</p>
     <div class="err" id="lobbyErr"></div>
     <button class="btn teal" id="btnReady" type="button" disabled>✋ 我準備好喇</button>
+    <button class="btn ghost" id="btnKickLobby" type="button" style="display:none">🚪 踢走朋友，重新等入房</button>
     <button class="btn ghost" id="btnLeaveLobby" type="button">← 離開房間</button>
   </div>
-  <div class="build">v1.1 · 2026-12-20</div>
+  <div class="build">v1.2 · 2026-12-20</div>
 </section>
 
 <!-- VOTE -->
@@ -149,6 +150,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <p class="center" id="voteCount">已揀 0 / 3</p>
     <button class="btn" id="btnVote" type="button" disabled>✅ 投好喇</button>
     <p class="center muted" id="voteStatus"></p>
+    <button class="btn ghost btnLeaveRoom" type="button">← 離開房間</button>
   </div>
 </section>
 
@@ -159,6 +161,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <div class="chosencats" id="chosenCats"></div>
     <p class="muted" id="catsStatus">準備開始第 1 局…</p>
     <div class="spin"></div>
+    <button class="btn ghost btnLeaveRoom" type="button">← 離開房間</button>
   </div>
 </section>
 
@@ -219,6 +222,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <label for="freeNote" style="margin-top:12px">自己寫低嘅嘢</label>
     <div class="inputrow"><textarea id="freeNote" rows="3" placeholder="例如：應該係食物，唔係生果…"></textarea><button class="micbtn" id="btnMicNote" type="button" aria-label="語音輸入筆記" title="語音輸入">🎤</button></div>
   </div>
+  <button class="btn ghost btnLeaveRoom" type="button">← 離開房間</button>
 </section>
 
 <!-- ROUND END -->
@@ -233,6 +237,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <p class="muted" id="totalScoreTxt"></p>
     <button class="btn" id="btnNextRound" type="button">▶️ 下一局</button>
     <p class="center muted" id="nextStatus"></p>
+    <button class="btn ghost btnLeaveRoom" type="button">← 離開房間</button>
   </div>
 </section>
 
@@ -267,6 +272,7 @@ input[type=text]:focus,textarea:focus{outline:none;border-color:var(--accent2)}
     <h2>📡 連線好似斷咗</h2>
     <p>朋友嗰邊一段時間冇回應，可能閂咗頁面或者網絡有問題。等一陣可能會自己連返。</p>
     <button class="btn ghost" id="btnDiscWait" type="button">再等一陣</button>
+    <button class="btn teal" id="btnDiscKick" type="button" style="display:none">🚪 踢走朋友，重新等入房</button>
     <button class="btn" id="btnDiscHome" type="button">離開房間</button>
   </div>
 </div>
@@ -417,7 +423,7 @@ function freshState(mode){
     notes:[],hintsShown:[],hintPopupAt:{},oppActivity:[],lastQA:null,
     myRoundScore:0,oppRoundScore:0,
     nextMe:false,nextOpp:false,rematchMe:false,rematchOpp:false,
-    seenMsg:{},clients:[],myId:null,oppId:null,lastSeen:0,
+    seenMsg:{},clients:[],myId:null,oppId:null,ignoredIds:{},leaving:false,pendingOppQuestion:null,pendingGuess:null,lastSeen:0,
     hbTimer:null,helloTimer:null,gameOver:false};
 }
 function isHost(){return S&&S.mode==="online-host";}
@@ -541,7 +547,17 @@ function decryptMsg(str){
 }
 function handleRelayMsg(d){
   if(!S||!d||!d.type||d.from===S.myId)return;
+  if(S.leaving)return;
+  /* Stale sender from a previous opponent (left/kicked): always ignore,
+     even a delayed hello, so they cannot reclaim the room. A rejoining
+     friend arrives with a fresh sender id and is accepted below. */
+  if(S.ignoredIds&&S.ignoredIds[d.from])return;
   if(S.oppId&&d.from!==S.oppId)return;
+  /* Only a hello can establish a (new) opponent. Other messages from an
+     unknown sender are stale leftovers and must not resurrect state. */
+  if(!S.oppId&&d.type!=="hello")return;
+  if(d.type==="bye"){onOpponentLeave();return;}
+  if(d.type==="kicked"){onKicked();return;}
   S.lastSeen=Date.now();
   $("ovDisc").classList.remove("on"); /* any sign of life clears it */
   if(d.type==="ping")return;
@@ -565,6 +581,7 @@ function heartbeatTick(){
   if(!S||!S.connected)return;
   send({type:"ping"});
   if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver&&!document.hidden){
+    updateDiscButtons();
     $("ovDisc").classList.add("on");
   }else if(S.lastSeen&&Date.now()-S.lastSeen<=35000){
     $("ovDisc").classList.remove("on");
@@ -598,13 +615,13 @@ function cleanupRelay(){
 }
 var msgCounter=0;
 function send(obj){
-  if(!S||!S.clients||!S.clients.length)return;
-  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping")return;
+  if(!S||!S.clients||!S.clients.length)return Promise.resolve();
+  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping"&&obj.type!=="bye")return Promise.resolve();
   obj.mid=(isHost()?"h":"g")+(++msgCounter)+"-"+Date.now()+"-"+Math.floor(Math.random()*1e6);
   obj.from=S.myId;
-  var topic=S.topic;
-  encryptMsg(obj).then(function(payload){
-    (S.clients||[]).forEach(function(c){
+  var topic=S.topic,clients=S.clients;
+  return encryptMsg(obj).then(function(payload){
+    (clients||[]).forEach(function(c){
       if(c.connected){try{c.publish(topic,payload,{qos:1});}catch(e){}}
     });
   }).catch(function(){});
@@ -637,7 +654,7 @@ $("btnJoin").addEventListener("click",function(){
   toast("入緊房…");
   var settled=false;
   var timer=setTimeout(function(){
-    if(settled||S.connected)return;
+    if(settled||!S||S.connected)return;
     settled=true;S.connecting=false;setBusy(false);cleanupRelay();
     homeError("入唔到房：等咗太耐都連唔上。可能房間碼入錯、朋友未開房、或者朋友已經閂咗頁面。叫朋友留喺遊戲頁面，確認個碼啱，再撳「入房對戰」重試。");
   },30000);
@@ -674,8 +691,12 @@ function updateLobby(){
   }else{
     $("oppName").textContent="等緊朋友入房…";
     $("oppState").textContent="未入房";
+    $("boxOpp").classList.remove("ready");
+    $("lobbySpin").style.display="block";
+    $("lobbyStatus").textContent="等緊朋友入房…將邀請俾朋友，佢開 link 就入到。";
     $("btnReady").disabled=true;
   }
+  $("btnKickLobby").style.display=(isHost()&&S.oppJoined)?"block":"none";
 }
 $("btnReady").addEventListener("click",function(){
   if(!S||S.meReady)return;
@@ -782,12 +803,94 @@ function goHome(){
   if(S)cleanupRelay();
   S=null;setBusy(false);
   $("ovDisc").classList.remove("on");
+  $("ovHint").classList.remove("on");
   show("scr-home");
 }
-$("btnLeaveLobby").addEventListener("click",goHome);
-$("btnDiscHome").addEventListener("click",goHome);
+/* Clear everything about the opponent and the match, keeping my room
+   (host) so a friend can join again with the same room code. The old
+   sender id is blocklisted: delayed messages from it are ignored. */
+function clearOpponentState(){
+  if(S.oppId)S.ignoredIds[S.oppId]=true;
+  S.oppId=null;S.connected=false;S.oppJoined=false;S.oppName="";
+  S.meReady=false;S.oppReady=false;
+  S.myVotes=[];S.oppVotes=null;S.voteSubmitted=false;
+  S.matchCats=[];S.round=0;S.usedWords=[];S.totalMe=0;S.totalOpp=0;
+  resetRoundState();
+  S.cat="";S.myWord=null;S.oppWord=null;
+  S.pendingOppQuestion=null;S.pendingGuess=null;
+  S.rematchMe=false;S.rematchOpp=false;S.gameOver=false;S.lastSeen=0;
+  $("ovDisc").classList.remove("on");
+  $("ovHint").classList.remove("on");
+  $("answerCard").style.display="none";
+}
+function hostBackToWaiting(bannerTitle,bannerMsg){
+  clearOpponentState();
+  enterLobby();
+  $("lobbyStatus").textContent="朋友已離開房間，等緊新朋友入房…房間碼不變，邀請照用得。";
+  showBanner(bannerTitle,bannerMsg);
+}
+/* Opponent explicitly left (bye). Host: free the room for rejoin.
+   Guest: host left, room is dissolved, back home. */
+function onOpponentLeave(){
+  if(!S)return;
+  if(isHost()){
+    hostBackToWaiting("👋 朋友已離開房間","已經將佢移出房間，等緊新朋友入房。朋友想再入，用返同一條邀請 link 就得。");
+  }else{
+    goHome();
+    showBanner("👋 朋友已離開，房間已解散","想再玩就開新房，或者入朋友新俾你嘅房間碼。");
+  }
+}
+function onKicked(){
+  if(!S||isHost())return;
+  goHome();
+  showBanner("🚪 你已被移出房間","房主重新等緊朋友入房。想再入，用返同一條邀請 link 就得。");
+}
+/* Host manually removes a silent/stuck opponent and waits again. */
+function kickOpponent(){
+  if(!S||!isHost()||!S.oppId)return;
+  send({type:"kicked"});
+  hostBackToWaiting("🚪 已踢走朋友","房間已經清空，等緊新朋友入房。朋友想再入，用返同一條邀請 link 就得。");
+}
+function updateDiscButtons(){
+  $("btnDiscKick").style.display=(isHost()&&S&&S.oppId)?"block":"none";
+}
+/* Explicit leave: tell the other side first (best effort), then reset
+   locally to home so the same room code can be rejoined immediately. */
+function leaveRoom(){
+  if(!S){goHome();return;}
+  if(S.leaving)return;
+  S.leaving=true;
+  var leavingState=S;
+  setBusy(true);
+  toast("離開緊房間…");
+  var done=false;
+  function finish(){
+    if(done)return;done=true;
+    if(S===leavingState)goHome();else setBusy(false);
+  }
+  var p;
+  try{p=send({type:"bye"});}catch(e){p=null;}
+  Promise.resolve(p).then(function(){setTimeout(finish,250);},function(){setTimeout(finish,250);});
+  setTimeout(finish,900); /* never get stuck leaving */
+}
+/* Closing the page: best-effort bye so the other side frees the room.
+   Skip bfcache freezes (persisted) — the page may come back. */
+window.addEventListener("pagehide",function(e){
+  if(e&&e.persisted)return;
+  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
+});
+window.addEventListener("beforeunload",function(){
+  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
+});
+$("btnLeaveLobby").addEventListener("click",leaveRoom);
+$("btnDiscHome").addEventListener("click",leaveRoom);
 $("btnDiscWait").addEventListener("click",function(){$("ovDisc").classList.remove("on");if(S)S.lastSeen=Date.now();});
-$("btnQuitFinal").addEventListener("click",goHome);
+$("btnDiscKick").addEventListener("click",kickOpponent);
+$("btnKickLobby").addEventListener("click",kickOpponent);
+$("btnQuitFinal").addEventListener("click",leaveRoom);
+Array.prototype.forEach.call(document.querySelectorAll(".btnLeaveRoom"),function(b){
+  b.addEventListener("click",leaveRoom);
+});
 
 /* ================= voting ================= */
 function startVote(){
@@ -851,7 +954,7 @@ function resetRoundState(){
   S.meSolved=false;S.oppSolved=false;S.meDone=false;S.oppDone=false;
   S.meGaveUp=false;S.oppGaveUp=false;
   S.notes=[];S.hintsShown=[];S.hintPopupAt={};S.oppActivity=[];S.lastQA=null;
-  S.waitingAnswer=false;S.pendingQuestion="";
+  S.waitingAnswer=false;S.pendingQuestion="";S.myTurn=false;
   S.myRoundScore=0;S.oppRoundScore=0;
   S.nextMe=false;S.nextOpp=false;
   S.myWordRevealed=null;
