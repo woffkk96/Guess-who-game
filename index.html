@@ -187,7 +187,7 @@ input[type=text]:focus{border-color:var(--sky)}
       </div>
       <div class="err" id="homeErr"></div>
     </div>
-    <div class="build">v1.4 · 2026-12-20</div>
+    <div class="build">v1.5 · 2026-12-21</div>
   </section>
 
   <!-- LOBBY -->
@@ -219,7 +219,7 @@ input[type=text]:focus{border-color:var(--sky)}
       <button class="btn ghost mt" id="btnKickLobby" style="display:none;background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">🚪 踢走朋友，重新等入房</button>
       <button class="btn ghost mt" id="btnLeaveLobby" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">← 離開房間</button>
     </div>
-    <div class="build">v1.4 · 2026-12-20</div>
+    <div class="build">v1.5 · 2026-12-21</div>
   </section>
 
   <!-- PICK -->
@@ -425,8 +425,41 @@ function freshState(mode){
     waitingAnswer:false,turnSeq:0,seenMsg:{},lastAskSeq:-1,
     rematchMe:false,rematchOpp:false,
     botSecret:null,botRemaining:{},botAsked:{},botTimer:null,gameOver:false,
-    oppId:null,myId:'',key:null,topic:'',clients:[],lastSeen:0,hbTimer:null,helloTimer:null,ignoredIds:{},leaving:false};
+    oppId:null,myId:'',key:null,topic:'',clients:[],lastSeen:0,hbTimer:null,helloTimer:null,resumeTimer:null,ignoredIds:{},leaving:false,
+    lastAnswerToOpp:null,lastGuessResultForOpp:null,pendingAskQid:null,pendingGuessId:null,resultInfo:null,needSync:false,hiddenAt:0,restored:false};
 }
+
+/* ================= session resume =================
+   Switching apps / locking the phone must not end the match. Identity
+   and match state persist in sessionStorage (per tab, 6h) so a page
+   discarded in background auto-reconnects with the SAME sender id and
+   resumes. Only the explicit leave button sends bye. */
+var SESSION_KEY="guessWhoSessionV1";
+var SESSION_FIELDS=["mode","myName","oppName","roomCode","connected","oppJoined","meReady","oppReady","round","scoreMe","scoreOpp","mySecret","oppSecret","pickSel","iPicked","oppPicked","firstIsMe","myTurn","phase","remaining","myAsked","history","guessMode","waitingAnswer","turnSeq","lastAskSeq","rematchMe","rematchOpp","gameOver","myId","oppId","ignoredIds","lastAnswerToOpp","lastGuessResultForOpp","pendingAskQid","pendingGuessId","resultInfo"];
+var lastSaveAt=0;
+function saveSession(force){
+  if(!S||!S.roomCode||S.mode==="solo"||S.leaving)return;
+  var now=Date.now();
+  if(!force&&now-lastSaveAt<800)return;
+  lastSaveAt=now;
+  try{
+    var o={savedAt:now};
+    SESSION_FIELDS.forEach(function(k){o[k]=S[k];});
+    var seen=Object.keys(S.seenMsg||{}).slice(-200),sm={};
+    seen.forEach(function(k){sm[k]=true;});o.seenMsg=sm;
+    sessionStorage.setItem(SESSION_KEY,JSON.stringify(o));
+  }catch(e){}
+}
+function clearSession(){try{sessionStorage.removeItem(SESSION_KEY);}catch(e){}}
+function loadSession(){
+  try{
+    var o=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");
+    if(!o||!o.roomCode||!o.myId||!o.mode||o.mode==="solo")return null;
+    if(Date.now()-(o.savedAt||0)>6*3600*1000)return null;
+    return o;
+  }catch(e){return null;}
+}
+function isHost(){return S&&S.mode==="online-host";}
 function show(id){
   ["scr-home","scr-lobby","scr-pick","scr-board"].forEach(function(x){$(x).classList.toggle("on",x===id);});
 }
@@ -521,7 +554,7 @@ function connectRelay(onReady,onFail){
     for(var i=0;i<32;i++)keyBytes[i]=parseInt(parts[1].substr(i*2,2),16);
     return crypto.subtle.importKey("raw",keyBytes,"AES-GCM",false,["encrypt","decrypt"]);
   }).then(function(key){
-    S.key=key;S.myId=randId();S.oppId=null;S.clients=[];S.lastSeen=0;
+    S.key=key;if(!S.myId)S.myId=randId();if(!S.restored)S.oppId=null;S.clients=[];S.lastSeen=Date.now();saveSession(true);
     var ready=false;
     var failTimer=setTimeout(function(){if(!ready)onFail();},15000);
     RELAY_BROKERS.forEach(function(url){
@@ -532,9 +565,13 @@ function connectRelay(onReady,onFail){
       S.clients.push(client);
       client.on("connect",function(){
         client.subscribe(S.topic,{qos:1},function(err){
-          if(!err&&!ready){ready=true;clearTimeout(failTimer);onReady();}
+          if(err)return;
+          if(!ready){ready=true;clearTimeout(failTimer);onReady();}
+          else if(S&&(S.connected||S.restored))send({type:"resume",name:S.myName});
         });
       });
+      client.on("close",function(){});
+      client.on("offline",function(){});
       client.on("message",function(topic,payload){
         decryptMsg(payload.toString()).then(function(d){handleRelayMsg(d);}).catch(function(){});
       });
@@ -563,35 +600,42 @@ function handleRelayMsg(d){
   if(S.ignoredIds&&S.ignoredIds[d.from])return;
   if(S.oppId&&d.from!==S.oppId)return; /* room already has two players */
   /* Only a hello can establish a (new) opponent. */
-  if(!S.oppId&&d.type!=="hello")return;
+  if(!S.oppId&&d.type!=="hello"&&d.type!=="resume")return;
   if(d.type==="bye"){onOpponentLeave();return;}
   if(d.type==="kicked"){onKicked();return;}
   S.lastSeen=Date.now();
   $("ovDisc").classList.remove("on"); /* any sign of life clears it */
   if(d.type==="ping")return;
-  if(d.type==="hello"){
+  if(d.type==="hello"||d.type==="resume"){
     var isNew=!S.oppId;
     if(isNew){S.oppId=d.from;S.connected=true;}
-    if(S.mode==="online-host"){
+    if(d.name){S.oppName=String(d.name).slice(0,12);S.oppJoined=true;}
+    if(isHost()){
       send({type:"hello",name:S.myName}); /* ack every hello until guest is in */
-      if(!isNew)return;
+      if(!isNew||d.type==="resume")sendSync();
+      if(!isNew){saveSession(true);return;}
     }else{
       if(S.connecting){
         S.connecting=false;setBusy(false);
         if(S.helloTimer){clearInterval(S.helloTimer);S.helloTimer=null;}
-        enterLobby();
-      }else if(!isNew)return;
+        if(!S.restored)enterLobby();
+      }
+      if(S.needSync)send({type:"sync-req",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+      if(!isNew){saveSession(true);return;}
     }
   }
   onMessage(d);
+  saveSession(true);
 }
+var DISC_THRESHOLD=90000;
 function heartbeatTick(){
   if(!S||!S.connected)return;
-  send({type:"ping"});
-  if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver&&!document.hidden){
+  if(!document.hidden)send({type:"ping"});
+  saveSession();
+  if(S.lastSeen&&Date.now()-S.lastSeen>DISC_THRESHOLD&&S.phase!=="home"&&!S.gameOver&&!document.hidden){
     updateDiscButtons();
     $("ovDisc").classList.add("on");
-  }else if(S.lastSeen&&Date.now()-S.lastSeen<=35000){
+  }else if(S.lastSeen&&Date.now()-S.lastSeen<=DISC_THRESHOLD){
     $("ovDisc").classList.remove("on");
   }
 }
@@ -603,15 +647,23 @@ function startHeartbeat(){
    side may look "disconnected". On return, grant a fresh grace period,
    ping immediately, and clear any stale disconnect overlay. */
 document.addEventListener("visibilitychange",function(){
-  if(document.hidden||!S||!S.connected)return;
+  if(!S)return;
+  if(document.hidden){S.hiddenAt=Date.now();saveSession(true);return;}
+  var away=S.hiddenAt?Date.now()-S.hiddenAt:0;S.hiddenAt=0;
   S.lastSeen=Date.now();
   $("ovDisc").classList.remove("on");
-  send({type:"ping"});
+  if(S.connected||S.oppId){
+    if(away>3000)S.needSync=true;
+    send({type:"resume",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+    if(!isHost()&&S.needSync)send({type:"sync-req",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+  }
+  saveSession(true);
 });
 function cleanupRelay(){
   if(!S)return;
   if(S.hbTimer){clearInterval(S.hbTimer);S.hbTimer=null;}
   if(S.helloTimer){clearInterval(S.helloTimer);S.helloTimer=null;}
+  if(S.resumeTimer){clearInterval(S.resumeTimer);S.resumeTimer=null;}
   (S.clients||[]).forEach(function(c){try{c.end(true);}catch(e){}});
   S.clients=[];
 }
@@ -623,8 +675,9 @@ function setBusy(busy){
 $("btnCreate").addEventListener("click",function(){
   if(S&&S.connecting)return;
   clearHomeError();
+  clearSession();
   S=freshState("online-host");S.myName=myNick("房主");S.connecting=true;setBusy(true);
-  S.roomCode=genCode();
+  S.roomCode=genCode();S.myId=randId();saveSession(true);
   toast("開緊房…");
   connectRelay(function(){
     S.connecting=false;setBusy(false);
@@ -641,7 +694,8 @@ $("btnJoin").addEventListener("click",function(){
   clearHomeError();
   var code=$("codeInput").value.trim().toUpperCase();
   if(code.length!==6){homeError("房間碼要 6 位，檢查下朋友俾你嗰個碼有冇入錯。");$("codeInput").focus();return;}
-  S=freshState("online-guest");S.myName=myNick("朋友");S.roomCode=code;S.connecting=true;setBusy(true);
+  clearSession();
+  S=freshState("online-guest");S.myName=myNick("朋友");S.roomCode=code;S.myId=randId();S.connecting=true;setBusy(true);saveSession(true);
   toast("入緊房…");
   var settled=false;
   var timer=setTimeout(function(){
@@ -664,7 +718,8 @@ $("btnJoin").addEventListener("click",function(){
 var msgCounter=0;
 function send(obj){
   if(!S||!S.clients||!S.clients.length)return Promise.resolve();
-  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping"&&obj.type!=="bye")return Promise.resolve();
+  if(!S.connected&&["hello","ping","bye","resume","sync","sync-req","kicked"].indexOf(obj.type)<0)return Promise.resolve();
+  saveSession();
   obj.mid=(S.mode==="online-host"?"h":"g")+(++msgCounter)+"-"+Date.now()+"-"+Math.floor(Math.random()*1e6);
   obj.from=S.myId;
   var topic=S.topic,clients=S.clients;
@@ -835,6 +890,7 @@ function copyInviteFallback(internal,prefix){
   });
 }
 function goHome(){
+  clearSession();
   if(S){
     if(S.botTimer)clearTimeout(S.botTimer);
     cleanupRelay();
@@ -857,8 +913,10 @@ function clearOpponentState(){
   S.remaining={};S.myAsked={};S.history=[];S.guessMode=false;
   S.pendingGuess=null;S.waitingAnswer=false;S.lastAskSeq=-1;
   S.rematchMe=false;S.rematchOpp=false;S.gameOver=false;S.lastSeen=0;
+  S.lastAnswerToOpp=null;S.lastGuessResultForOpp=null;S.pendingAskQid=null;S.pendingGuessId=null;S.resultInfo=null;S.needSync=false;
   $("ovDisc").classList.remove("on");
   $("ovResult").classList.remove("on");
+  saveSession(true);
 }
 function hostBackToWaiting(msg){
   clearOpponentState();
@@ -911,15 +969,11 @@ function leaveRoom(){
   Promise.resolve(p).then(function(){setTimeout(finish,250);},function(){setTimeout(finish,250);});
   setTimeout(finish,900); /* never get stuck leaving */
 }
-/* Closing the page: best-effort bye so the other side frees the room.
-   Skip bfcache freezes (persisted) — the page may come back. */
-window.addEventListener("pagehide",function(e){
-  if(e&&e.persisted)return;
-  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
-});
-window.addEventListener("beforeunload",function(){
-  if(S&&S.oppId&&!S.leaving)send({type:"bye"});
-});
+/* Switching apps / locking phone / page discarded in background must
+   NOT leave the room (v1.4 sent bye here and kicked returning players).
+   Only save the session so return/reload resumes. Explicit leave only. */
+window.addEventListener("pagehide",function(){saveSession(true);});
+window.addEventListener("beforeunload",function(){saveSession(true);});
 $("btnLeaveLobby").addEventListener("click",leaveRoom);
 $("btnDiscHome").addEventListener("click",leaveRoom);
 $("btnDiscWait").addEventListener("click",function(){$("ovDisc").classList.remove("on");if(S)S.lastSeen=Date.now();});
@@ -1051,7 +1105,7 @@ function renderQuestions(){
 function askQuestion(qid){
   if(!S||!S.myTurn||S.waitingAnswer||S.myAsked[qid])return;
   $("ovQuestions").classList.remove("on");
-  S.myAsked[qid]=true;S.waitingAnswer=true;S.turnSeq++;
+  S.myAsked[qid]=true;S.waitingAnswer=true;S.turnSeq++;S.pendingAskQid=qid;S.pendingGuessId=null;
   renderBoard();
   if(S.mode==="solo"){
     setTimeout(function(){
@@ -1070,7 +1124,7 @@ function applyAnswerToRemaining(qid,ans){
   });
 }
 function logQA(askerName,qid,ans){
-  S.history.push({asker:askerName,q:QMAP[qid].txt,ans:ans});
+  S.history.push({asker:askerName,qid:qid,q:QMAP[qid].txt,ans:ans});
   var el=$("lastQA");
   el.innerHTML=esc(askerName)+" 問：「"+QMAP[qid].txt+"」→ <b>"+(ans?"係 ✅":"唔係 ❌")+"</b>";
   el.classList.add("on");
@@ -1080,6 +1134,7 @@ function receiveAnswer(qid,ans,fromBot){
   if(!S||S.phase!=="play")return;
   applyAnswerToRemaining(qid,ans);
   logQA("你",qid,ans);
+  S.pendingAskQid=null;
   S.waitingAnswer=false;S.myTurn=false;S.guessMode=false;
   renderBoard();
   toast(ans?"係！唔符合嘅已經變灰":"唔係！唔符合嘅已經變灰");
@@ -1098,7 +1153,7 @@ $("btnConfirmGuess").addEventListener("click",function(){
   if(!S||S.pendingGuess===null||!S.myTurn||S.waitingAnswer)return;
   $("ovGuess").classList.remove("on");
   var gid=S.pendingGuess;S.pendingGuess=null;
-  S.waitingAnswer=true;S.turnSeq++;renderBoard();
+  S.waitingAnswer=true;S.turnSeq++;S.pendingGuessId=gid;S.pendingAskQid=null;renderBoard();saveSession(true);
   if(S.mode==="solo"){
     setTimeout(function(){
       if(!S||S.phase!=="play")return;
@@ -1111,7 +1166,8 @@ $("btnConfirmGuess").addEventListener("click",function(){
 });
 /* winnerIsMe, oppSecretId revealed, guessedId */
 function finishRound(winnerIsMe,oppSecretId,guessedId,oppGuessedMe){
-  S.phase="result";S.gameOver=true;S.waitingAnswer=false;S.guessMode=false;
+  S.phase="result";S.gameOver=true;S.waitingAnswer=false;S.guessMode=false;S.pendingAskQid=null;S.pendingGuessId=null;
+  S.resultInfo={winnerIsMe:!!winnerIsMe,oppSecretId:oppSecretId,guessedId:guessedId,oppGuessedMe:!!oppGuessedMe};
   S.oppSecret=oppSecretId;
   if(winnerIsMe)S.scoreMe++;else S.scoreOpp++;
   renderBoard();
@@ -1202,6 +1258,208 @@ function botMove(){
   });
 }
 
+
+/* ================= session resume / sync =================
+   Host is authority. Sync goes host->guest and NEVER contains the
+   host's secret character (guest must guess it), except a guess the
+   host already made / result already revealed, same as normal play. */
+function sendSync(){
+  if(!isHost()||!S.oppId)return;
+  var d={type:"sync",phase:S.phase,round:S.round,
+    hostName:S.myName,guestName:S.oppName,
+    hostReady:S.meReady,guestReady:S.oppReady,
+    hostPicked:S.iPicked,guestPicked:S.oppPicked,
+    scoreHost:S.scoreMe,scoreGuest:S.scoreOpp,
+    firstIsHost:S.firstIsMe,hostTurn:S.myTurn,
+    hostTurnSeq:S.turnSeq,hostLastAskSeq:S.lastAskSeq,
+    history:S.history,
+    lastAnswerToGuest:S.lastAnswerToOpp,
+    lastGuessResultForGuest:S.lastGuessResultForOpp,
+    rematchHost:S.rematchMe,rematchGuest:S.rematchOpp,
+    gameOver:S.gameOver};
+  if(S.phase==="play"&&S.waitingAnswer&&S.pendingAskQid)
+    d.pendingHostAsk={qid:S.pendingAskQid,seq:S.turnSeq};
+  if(S.phase==="play"&&S.waitingAnswer&&S.pendingGuessId!==null&&S.pendingGuessId!==undefined)
+    d.pendingHostGuess={charId:S.pendingGuessId,seq:S.turnSeq,mySecret:S.mySecret};
+  if(S.phase==="result"&&S.resultInfo)
+    d.result={winnerIsGuest:!S.resultInfo.winnerIsMe,hostSecret:S.mySecret,guessedId:S.resultInfo.guessedId,guestGuessedHost:!S.resultInfo.oppGuessedMe};
+  send(d);
+}
+function reconcileFromPeer(d){
+  /* Anything opponent sent while I was away, reported in resume/sync-req. */
+  if(d.lastAnswer&&S.waitingAnswer&&S.pendingAskQid&&d.lastAnswer.qid===S.pendingAskQid&&d.lastAnswer.seq===S.turnSeq)
+    receiveAnswer(d.lastAnswer.qid,!!d.lastAnswer.ans,false);
+  else if(d.lastGuessResult&&S.waitingAnswer&&S.pendingGuessId!==null&&d.lastGuessResult.seq===S.turnSeq)
+    finishRound(!!d.lastGuessResult.correct,d.lastGuessResult.oppSecret,d.lastGuessResult.guessedId,false);
+}
+function applySync(d){
+  if(isHost())return;
+  S.oppName=d.hostName||S.oppName;S.oppJoined=true;S.connected=true;
+  S.round=d.round||S.round;
+  S.scoreMe=d.scoreGuest||0;S.scoreOpp=d.scoreHost||0;
+  S.meReady=!!d.guestReady;S.oppReady=!!d.hostReady;
+  S.iPicked=!!d.guestPicked;S.oppPicked=!!d.hostPicked;
+  S.firstIsMe=!d.firstIsHost;
+  S.rematchMe=!!d.rematchGuest;S.rematchOpp=!!d.rematchHost;
+  S.gameOver=!!d.gameOver;
+  /* History from host perspective: swap asker labels to mine. */
+  if(Array.isArray(d.history)){
+    S.history=d.history.map(function(h){
+      return {asker:(h.asker==="你"?S.oppName:"你"),qid:h.qid,q:h.q,ans:h.ans};
+    });
+    /* Re-derive my remaining/asked from answers to my questions, in
+       case local state was lost but identity survived. */
+    if(S.phase!=="play"||!Object.keys(S.remaining||{}).length){
+      S.remaining={};CHARS.forEach(function(c){S.remaining[c.id]=true;});
+      S.myAsked={};
+      S.history.forEach(function(h){
+        if(h.asker==="你"&&h.qid&&QMAP[h.qid]){S.myAsked[h.qid]=true;applyAnswerToRemaining(h.qid,!!h.ans);}
+      });
+    }
+  }
+  S.phase=d.phase||"lobby";
+  S.needSync=false;S.lastSeen=Date.now();
+  $("ovDisc").classList.remove("on");
+  if(S.phase==="play"){
+    if(S.waitingAnswer&&S.pendingAskQid&&d.lastAnswerToGuest&&d.lastAnswerToGuest.qid===S.pendingAskQid&&d.lastAnswerToGuest.seq===S.turnSeq){
+      renderPhaseFromState();
+      receiveAnswer(S.pendingAskQid,!!d.lastAnswerToGuest.ans,false);
+    }else if(S.waitingAnswer&&S.pendingGuessId!==null&&d.lastGuessResultForGuest&&d.lastGuessResultForGuest.seq===S.turnSeq){
+      renderPhaseFromState();
+      finishRound(!!d.lastGuessResultForGuest.correct,d.lastGuessResultForGuest.oppSecret,d.lastGuessResultForGuest.guessedId,false);
+    }else{
+      S.myTurn=!d.hostTurn&&!S.waitingAnswer;
+      renderPhaseFromState();
+      /* Host asked/guessed while I was away and never got my reply. */
+      if(d.pendingHostAsk&&d.pendingHostAsk.seq>S.lastAskSeq&&QMAP[d.pendingHostAsk.qid]){
+        S.lastAskSeq=d.pendingHostAsk.seq;
+        var ans=opponentAsks(d.pendingHostAsk.qid);
+        S.lastAnswerToOpp={qid:d.pendingHostAsk.qid,ans:ans,seq:d.pendingHostAsk.seq};
+        send({type:"answer",qid:d.pendingHostAsk.qid,ans:ans,seq:d.pendingHostAsk.seq});
+      }else if(d.pendingHostGuess&&d.pendingHostGuess.seq>S.lastAskSeq){
+        S.lastAskSeq=d.pendingHostGuess.seq;
+        var correct=d.pendingHostGuess.charId===S.mySecret;
+        S.lastGuessResultForOpp={correct:correct,oppSecret:S.mySecret,guessedId:d.pendingHostGuess.charId,seq:d.pendingHostGuess.seq};
+        send({type:"guess-result",correct:correct,oppSecret:S.mySecret,guessedId:d.pendingHostGuess.charId,seq:d.pendingHostGuess.seq});
+        finishRound(!correct,(typeof d.pendingHostGuess.mySecret==="number"?d.pendingHostGuess.mySecret:d.pendingHostGuess.charId),d.pendingHostGuess.charId,true);
+      }else if(S.waitingAnswer&&S.pendingAskQid&&(d.hostLastAskSeq||0)<S.turnSeq){
+        send({type:"ask",qid:S.pendingAskQid,seq:S.turnSeq}); /* host never saw it */
+      }else if(S.waitingAnswer&&S.pendingGuessId!==null&&(d.hostLastAskSeq||0)<S.turnSeq){
+        send({type:"guess",charId:S.pendingGuessId,seq:S.turnSeq,mySecret:S.mySecret});
+      }
+    }
+  }else if(S.phase==="result"&&d.result){
+    if(!S.resultInfo){
+      S.resultInfo={winnerIsMe:!!d.result.winnerIsGuest,oppSecretId:d.result.hostSecret,guessedId:d.result.guessedId,oppGuessedMe:!d.result.guestGuessedHost};
+      S.oppSecret=d.result.hostSecret;
+    }
+    renderPhaseFromState();
+  }else{
+    renderPhaseFromState();
+  }
+  saveSession(true);
+}
+function renderPickFromState(){
+  $("ovResult").classList.remove("on");
+  $("pickBanner").innerHTML="第 "+S.round+" 局 · 秘密揀你嘅角色<small>對方唔會知你揀咗邊個，佢要靠問是非題估</small>";
+  buildGrid($("pickGrid"),function(id){
+    if(S.iPicked)return;
+    S.pickSel=id;
+    Array.prototype.forEach.call($("pickGrid").children,function(t){t.classList.toggle("sel",+t.dataset.id===id);});
+    $("btnConfirmPick").disabled=false;
+    $("btnConfirmPick").textContent="確認揀「"+CHARS[id].name+"」";
+  });
+  Array.prototype.forEach.call($("pickGrid").children,function(t){
+    t.classList.toggle("sel",S.pickSel!==null&&+t.dataset.id===S.pickSel);
+  });
+  if(S.iPicked){
+    $("btnConfirmPick").disabled=true;
+    $("btnConfirmPick").textContent="✅ 已確認，等緊對方揀…";
+  }else if(S.pickSel!==null&&S.pickSel!==undefined){
+    $("btnConfirmPick").disabled=false;
+    $("btnConfirmPick").textContent="確認揀「"+CHARS[S.pickSel].name+"」";
+  }else{
+    $("btnConfirmPick").disabled=true;
+    $("btnConfirmPick").textContent="揀好喇，確認";
+  }
+  show("scr-pick");
+}
+function renderPlayFromState(){
+  buildGrid($("boardGrid"),onBoardTap);
+  if(S.mySecret!==null&&S.mySecret!==undefined)
+    $("mySecretBox").innerHTML=faceSVG(CHARS[S.mySecret])+'<div class="lab">你嘅角色<br>'+CHARS[S.mySecret].name+"</div>";
+  $("scMeName").textContent=S.myName;$("scOppName").textContent=S.oppName;
+  $("roundTxt").textContent="第 "+S.round+" 局";
+  var last=S.history&&S.history[S.history.length-1];
+  if(last){
+    $("lastQA").innerHTML=esc(last.asker)+" 問：「"+last.q+"」→ <b>"+(last.ans?"係 ✅":"唔係 ❌")+"</b>";
+    $("lastQA").classList.add("on");
+  }else{$("lastQA").classList.remove("on");$("lastQA").textContent="";}
+  show("scr-board");
+  renderBoard();
+}
+function renderResultFromState(){
+  renderPlayFromState();
+  var r=S.resultInfo;if(!r)return;
+  var winnerIsMe=r.winnerIsMe,oppSecretId=r.oppSecretId,guessedId=r.guessedId,oppGuessedMe=r.oppGuessedMe;
+  $("resultTitle").textContent=winnerIsMe?"🎉 你贏咗呢局！":"😵 你輸咗呢局";
+  var sub;
+  if(oppGuessedMe){
+    sub=winnerIsMe?esc(S.oppName)+" 估錯咗（估咗「"+CHARS[guessedId].name+"」），所以你贏！"
+                  :esc(S.oppName)+" 一估就中，估中你係「"+CHARS[S.mySecret].name+"」！";
+  }else{
+    sub=winnerIsMe?"你估中咗！對方真係「"+CHARS[oppSecretId].name+"」。"
+                  :"你估咗「"+CHARS[guessedId].name+"」，但對方其實係「"+CHARS[oppSecretId].name+"」，估錯即輸。";
+  }
+  $("resultSub").innerHTML=sub;
+  $("revealMe").innerHTML='<div class="who">你嘅角色（'+esc(S.myName)+"）</div>"+faceSVG(CHARS[S.mySecret])+'<div class="nm">'+CHARS[S.mySecret].name+"</div>";
+  $("revealOpp").innerHTML='<div class="who">對方嘅角色（'+esc(S.oppName)+"）</div>"+faceSVG(CHARS[oppSecretId])+'<div class="nm">'+CHARS[oppSecretId].name+"</div>";
+  $("resultScore").textContent="總比分　"+S.myName+" "+S.scoreMe+" ： "+S.scoreOpp+" "+S.oppName;
+  $("btnRematch").disabled=!!S.rematchMe;
+  $("btnRematch").textContent=S.rematchMe?"✅ 你想再嚟，等緊對方…":"🔁 再嚟一局";
+  $("rematchHint").textContent=S.rematchOpp&&!S.rematchMe?esc(S.oppName)+" 想再嚟一局，撳「再嚟一局」就開始。":"兩個人都撳「再嚟一局」先會開新局，下一局換對方先開始。";
+  $("ovResult").classList.add("on");
+}
+function renderPhaseFromState(){
+  if(!S)return;
+  if(S.phase==="pick")renderPickFromState();
+  else if(S.phase==="play")renderPlayFromState();
+  else if(S.phase==="result")renderResultFromState();
+  else enterLobby();
+}
+function restoreSession(){
+  var o=loadSession();
+  if(!o)return;
+  var m=(location.search.match(/[?&]room=([A-Za-z0-9]{6})/)||[])[1];
+  if(m&&m.toUpperCase()!==o.roomCode&&o.mode!=="online-host")return;
+  S=freshState(o.mode);
+  SESSION_FIELDS.forEach(function(k){if(o[k]!==undefined)S[k]=o[k];});
+  S.seenMsg=o.seenMsg||{};
+  S.restored=true;S.needSync=true;S.leaving=false;S.connecting=true;
+  S.lastSeen=Date.now();
+  $("nickInput").value=S.myName||"";
+  $("codeInput").value=S.roomCode;
+  renderPhaseFromState();
+  toast("返嚟喇，重新連線緊…");
+  connectRelay(function(){
+    S.connecting=false;setBusy(false);
+    send({type:"resume",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+    if(!isHost())send({type:"sync-req",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+    if(isHost()&&S.phase==="play"&&S.waitingAnswer&&S.pendingAskQid)send({type:"ask",qid:S.pendingAskQid,seq:S.turnSeq});
+    if(isHost()&&S.phase==="play"&&S.waitingAnswer&&S.pendingGuessId!==null)send({type:"guess",charId:S.pendingGuessId,seq:S.turnSeq,mySecret:S.mySecret});
+    var tries=0;
+    S.resumeTimer=setInterval(function(){
+      tries++;
+      if(!S||tries>10||(!S.needSync&&Date.now()-S.lastSeen<20000)){clearInterval(S.resumeTimer);S.resumeTimer=null;return;}
+      send({type:"resume",name:S.myName});
+      if(!isHost()&&S.needSync)send({type:"sync-req",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+    },3000);
+  },function(){
+    S.connecting=false;setBusy(false);
+    toast("連唔返中繼伺服器，檢查網絡之後重新整理呢頁，會自動再試。");
+  });
+}
+
 /* ================= online messages ================= */
 function onMessage(d){
   if(!S||!d||typeof d!=="object"||!d.type)return;
@@ -1212,6 +1470,18 @@ function onMessage(d){
       if(S.mode==="online-host")send({type:"hello",name:S.myName});
       updateLobby();
       toast(S.oppName+" 入咗房喇！");
+      break;
+    case "resume":
+      reconcileFromPeer(d);
+      if(isHost())sendSync();
+      else send({type:"sync-req",name:S.myName,lastAnswer:S.lastAnswerToOpp,lastGuessResult:S.lastGuessResultForOpp,lastAskSeq:S.lastAskSeq});
+      break;
+    case "sync-req":
+      reconcileFromPeer(d);
+      if(isHost())sendSync();
+      break;
+    case "sync":
+      applySync(d);
       break;
     case "ready":
       S.oppReady=true;updateLobby();maybeStartPick();
@@ -1242,6 +1512,7 @@ function onMessage(d){
       if(typeof d.seq==="number"){if(d.seq<=S.lastAskSeq)return;S.lastAskSeq=d.seq;}
       if(!QMAP[d.qid])return;
       var ans=opponentAsks(d.qid);
+      S.lastAnswerToOpp={qid:d.qid,ans:ans,seq:d.seq};
       send({type:"answer",qid:d.qid,ans:ans,seq:d.seq});
       break;
     case "answer":
@@ -1253,7 +1524,8 @@ function onMessage(d){
       if(S.phase!=="play"||S.myTurn)return;
       if(typeof d.seq==="number"){if(d.seq<=S.lastAskSeq)return;S.lastAskSeq=d.seq;}
       var correct=d.charId===S.mySecret;
-      send({type:"guess-result",correct:correct,oppSecret:S.mySecret,guessedId:d.charId});
+      S.lastGuessResultForOpp={correct:correct,oppSecret:S.mySecret,guessedId:d.charId,seq:d.seq};
+      send({type:"guess-result",correct:correct,oppSecret:S.mySecret,guessedId:d.charId,seq:d.seq});
       finishRound(!correct,(typeof d.mySecret==="number"?d.mySecret:d.charId),d.charId,true);
       break;
     case "guess-result":
@@ -1269,6 +1541,7 @@ function onMessage(d){
       break;
   }
 }
+restoreSession();
 </script>
 </body>
 </html>
