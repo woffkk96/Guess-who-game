@@ -187,7 +187,7 @@ input[type=text]:focus{border-color:var(--sky)}
       </div>
       <div class="err" id="homeErr"></div>
     </div>
-    <div class="build">v1.1 · 2026-12-20</div>
+    <div class="build">v1.2 · 2026-12-20</div>
   </section>
 
   <!-- LOBBY -->
@@ -218,7 +218,7 @@ input[type=text]:focus{border-color:var(--sky)}
       <div class="err" id="lobbyErr"></div>
       <button class="btn ghost mt" id="btnLeaveLobby" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">← 離開房間</button>
     </div>
-    <div class="build">v1.1 · 2026-12-20</div>
+    <div class="build">v1.2 · 2026-12-20</div>
   </section>
 
   <!-- PICK -->
@@ -485,6 +485,18 @@ function loadPeerJS(){
   return peerLoadPromise;
 }
 var PEER_PREFIX="guess-who-hk-v1-";
+/* ICE servers: direct first, then TURN relays on ports 80/443 so mobile
+   networks / symmetric NAT that block direct WebRTC can still connect. */
+var ICE_SERVERS=[
+  {urls:"stun:stun.l.google.com:19302"},
+  {urls:"stun:stun1.l.google.com:19302"},
+  {urls:"turn:eu-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"},
+  {urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},
+  {urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},
+  {urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"},
+  {urls:"turns:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}
+];
+function peerOptions(){return {debug:0,config:{iceServers:ICE_SERVERS,sdpSemantics:"unified-plan"}};}
 var CODE_CHARS="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 function genCode(){var s="";for(var i=0;i<6;i++)s+=CODE_CHARS[Math.floor(Math.random()*CODE_CHARS.length)];return s;}
 
@@ -504,7 +516,7 @@ $("btnCreate").addEventListener("click",function(){
 });
 function hostCreate(tries){
   S.roomCode=genCode();
-  var peer=new Peer(PEER_PREFIX+S.roomCode,{debug:0});
+  var peer=new Peer(PEER_PREFIX+S.roomCode,peerOptions());
   S.peer=peer;
   var opened=false;
   var timer=setTimeout(function(){
@@ -539,20 +551,22 @@ $("btnJoin").addEventListener("click",function(){
   if(code.length!==6){homeError("房間碼要 6 位，檢查下朋友俾你嗰個碼有冇入錯。");$("codeInput").focus();return;}
   S=freshState("online-guest");S.myName=myNick("朋友");S.roomCode=code;S.connecting=true;setBusy(true);
   toast("入緊房…");
-  loadPeerJS().then(function(){guestJoin();}).catch(function(){
+  loadPeerJS().then(function(){guestJoin(1);}).catch(function(){
     S.connecting=false;setBusy(false);
     homeError("載入唔到連線元件，可能係網絡問題。撳多次「入房對戰」再試。");
   });
 });
-function guestJoin(){
-  var peer=new Peer({debug:0});
+function guestJoin(attempt){
+  var peer=new Peer(peerOptions());
   S.peer=peer;
   var settled=false;
   var timer=setTimeout(function(){
-    if(!settled){settled=true;S.connecting=false;setBusy(false);
+    if(!settled){settled=true;
       try{peer.destroy();}catch(e){}
-      homeError("入唔到房：等咗太耐都連唔上。可能房間碼入錯、朋友未開房、或者其中一方網絡擋住咗。確認個碼啱，再撳「入房對戰」重試。");}
-  },18000);
+      if(attempt<3){toast("連線慢咗啲，自動重試緊（第"+(attempt+1)+"次）…");guestJoin(attempt+1);return;}
+      S.connecting=false;setBusy(false);
+      homeError("入唔到房：試咗3次都連唔上。可能房間碼入錯、朋友未開房、或者其中一方網絡擋住咗。確認個碼啱，叫朋友留喺遊戲頁面，再撳「入房對戰」重試。");}
+  },15000);
   peer.on("open",function(){
     var conn=peer.connect(PEER_PREFIX+S.roomCode,{reliable:true});
     setupConn(conn,function(){
@@ -562,8 +576,10 @@ function guestJoin(){
   peer.on("error",function(err){
     if(settled)return;
     if(err&&err.type==="peer-unavailable"){
-      settled=true;clearTimeout(timer);S.connecting=false;setBusy(false);
+      settled=true;clearTimeout(timer);
       try{peer.destroy();}catch(e){}
+      if(attempt<3){setTimeout(function(){guestJoin(attempt+1);},1500);return;}
+      S.connecting=false;setBusy(false);
       homeError("搵唔到呢間房。房間碼可能入錯，或者朋友已經閂咗頁面。叫朋友重新開房俾個新碼你。");
     }
   });
