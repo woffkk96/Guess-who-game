@@ -187,7 +187,7 @@ input[type=text]:focus{border-color:var(--sky)}
       </div>
       <div class="err" id="homeErr"></div>
     </div>
-    <div class="build">v1.2 · 2026-12-20</div>
+    <div class="build">v1.3 · 2026-12-20</div>
   </section>
 
   <!-- LOBBY -->
@@ -218,7 +218,7 @@ input[type=text]:focus{border-color:var(--sky)}
       <div class="err" id="lobbyErr"></div>
       <button class="btn ghost mt" id="btnLeaveLobby" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.3)">← 離開房間</button>
     </div>
-    <div class="build">v1.2 · 2026-12-20</div>
+    <div class="build">v1.3 · 2026-12-20</div>
   </section>
 
   <!-- PICK -->
@@ -461,44 +461,133 @@ function myNick(fallback){
 function homeError(msg){var e=$("homeErr");e.textContent=msg;e.classList.add("on");}
 function clearHomeError(){$("homeErr").classList.remove("on");}
 
-/* ================= PeerJS loading ================= */
-var peerLoadPromise=null;
-function loadPeerJS(){
-  if(window.Peer) return Promise.resolve();
-  if(peerLoadPromise) return peerLoadPromise;
-  var urls=["https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js",
-            "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"];
-  peerLoadPromise=new Promise(function(resolve,reject){
+/* ================= relay (MQTT over secure WebSocket) =================
+   v1.3: phones no longer connect directly to each other (mobile networks
+   blocked that). Both sides connect out to public message relays over
+   wss:// and exchange encrypted game messages through a room topic.
+   Several relays are used at once; duplicate deliveries are de-duped
+   by message id in onMessage. */
+var mqttLoadPromise=null;
+function loadMqtt(){
+  if(window.mqtt) return Promise.resolve();
+  if(mqttLoadPromise) return mqttLoadPromise;
+  var urls=["https://unpkg.com/mqtt@5/dist/mqtt.min.js",
+            "https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"];
+  mqttLoadPromise=new Promise(function(resolve,reject){
     var i=0;
     function attempt(){
-      if(i>=urls.length){peerLoadPromise=null;reject(new Error("load-failed"));return;}
+      if(i>=urls.length){mqttLoadPromise=null;reject(new Error("load-failed"));return;}
       var sc=document.createElement("script");
       var done=false;
       var timer=setTimeout(function(){if(!done){done=true;i++;attempt();}},9000);
       sc.src=urls[i];
-      sc.onload=function(){if(done)return;done=true;clearTimeout(timer);if(window.Peer)resolve();else{i++;attempt();}};
+      sc.onload=function(){if(done)return;done=true;clearTimeout(timer);if(window.mqtt)resolve();else{i++;attempt();}};
       sc.onerror=function(){if(done)return;done=true;clearTimeout(timer);i++;attempt();};
       document.head.appendChild(sc);
     }
     attempt();
   });
-  return peerLoadPromise;
+  return mqttLoadPromise;
 }
-var PEER_PREFIX="guess-who-hk-v1-";
-/* ICE servers: direct first, then TURN relays on ports 80/443 so mobile
-   networks / symmetric NAT that block direct WebRTC can still connect. */
-var ICE_SERVERS=[
-  {urls:"stun:stun.l.google.com:19302"},
-  {urls:"stun:stun1.l.google.com:19302"},
-  {urls:"turn:eu-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"},
-  {urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},
-  {urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},
-  {urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"},
-  {urls:"turns:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}
+var RELAY_BROKERS=[
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://broker.hivemq.com:8884/mqtt",
+  "wss://mqtt.eclipseprojects.io:443/mqtt"
 ];
-function peerOptions(){return {debug:0,config:{iceServers:ICE_SERVERS,sdpSemantics:"unified-plan"}};}
 var CODE_CHARS="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 function genCode(){var s="";for(var i=0;i<6;i++)s+=CODE_CHARS[Math.floor(Math.random()*CODE_CHARS.length)];return s;}
+function randId(){var a=new Uint8Array(8);crypto.getRandomValues(a);return Array.from(a).map(function(b){return b.toString(16).padStart(2,"0");}).join("");}
+function sha256(str){
+  return crypto.subtle.digest("SHA-256",new TextEncoder().encode(str)).then(function(buf){
+    return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");
+  });
+}
+function b64encode(buf){var b=new Uint8Array(buf),s="";for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s);}
+function b64decode(str){var s=atob(str),b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b;}
+
+function connectRelay(onReady,onFail){
+  loadMqtt().then(function(){
+    return Promise.all([
+      sha256("guess-who-hk-v3-topic:"+S.roomCode),
+      sha256("guess-who-hk-v3-key:"+S.roomCode)
+    ]);
+  }).then(function(parts){
+    S.topic="guess-who-hk-v3/"+parts[0].slice(0,40);
+    var keyBytes=new Uint8Array(32);
+    for(var i=0;i<32;i++)keyBytes[i]=parseInt(parts[1].substr(i*2,2),16);
+    return crypto.subtle.importKey("raw",keyBytes,"AES-GCM",false,["encrypt","decrypt"]);
+  }).then(function(key){
+    S.key=key;S.myId=randId();S.oppId=null;S.clients=[];S.lastSeen=0;
+    var ready=false;
+    var failTimer=setTimeout(function(){if(!ready)onFail();},15000);
+    RELAY_BROKERS.forEach(function(url){
+      var client;
+      try{
+        client=mqtt.connect(url,{clientId:"gw-"+randId(),clean:true,connectTimeout:8000,reconnectPeriod:2500,keepalive:30});
+      }catch(e){return;}
+      S.clients.push(client);
+      client.on("connect",function(){
+        client.subscribe(S.topic,{qos:1},function(err){
+          if(!err&&!ready){ready=true;clearTimeout(failTimer);onReady();}
+        });
+      });
+      client.on("message",function(topic,payload){
+        decryptMsg(payload.toString()).then(function(d){handleRelayMsg(d);}).catch(function(){});
+      });
+      client.on("error",function(){});
+    });
+    startHeartbeat();
+  }).catch(function(){onFail();});
+}
+function encryptMsg(obj){
+  var iv=crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({name:"AES-GCM",iv:iv},S.key,new TextEncoder().encode(JSON.stringify(obj)))
+    .then(function(ct){return b64encode(iv)+"."+b64encode(ct);});
+}
+function decryptMsg(str){
+  var parts=str.split(".");
+  if(parts.length!==2)return Promise.reject(new Error("bad"));
+  return crypto.subtle.decrypt({name:"AES-GCM",iv:b64decode(parts[0])},S.key,b64decode(parts[1]))
+    .then(function(pt){return JSON.parse(new TextDecoder().decode(pt));});
+}
+function handleRelayMsg(d){
+  if(!S||!d||!d.type||d.from===S.myId)return;
+  if(S.oppId&&d.from!==S.oppId)return; /* room already has two players */
+  S.lastSeen=Date.now();
+  if(d.type==="ping")return;
+  if(d.type==="hello"){
+    var isNew=!S.oppId;
+    if(isNew){S.oppId=d.from;S.connected=true;}
+    if(S.mode==="online-host"){
+      send({type:"hello",name:S.myName}); /* ack every hello until guest is in */
+      if(!isNew)return;
+    }else{
+      if(S.connecting){
+        S.connecting=false;setBusy(false);
+        if(S.helloTimer){clearInterval(S.helloTimer);S.helloTimer=null;}
+        enterLobby();
+      }else if(!isNew)return;
+    }
+  }
+  onMessage(d);
+}
+function startHeartbeat(){
+  if(S.hbTimer)clearInterval(S.hbTimer);
+  S.hbTimer=setInterval(function(){
+    if(!S||!S.connected)return;
+    send({type:"ping"});
+    if(S.lastSeen&&Date.now()-S.lastSeen>35000&&S.phase!=="home"&&!S.gameOver){
+      $("ovDisc").classList.add("on");
+    }
+  },5000);
+}
+function cleanupRelay(){
+  if(!S)return;
+  if(S.hbTimer){clearInterval(S.hbTimer);S.hbTimer=null;}
+  if(S.helloTimer){clearInterval(S.helloTimer);S.helloTimer=null;}
+  (S.clients||[]).forEach(function(c){try{c.end(true);}catch(e){}});
+  S.clients=[];
+}
 
 /* ================= online setup ================= */
 function setBusy(busy){
@@ -508,42 +597,18 @@ $("btnCreate").addEventListener("click",function(){
   if(S&&S.connecting)return;
   clearHomeError();
   S=freshState("online-host");S.myName=myNick("房主");S.connecting=true;setBusy(true);
-  toast("開緊房…");
-  loadPeerJS().then(function(){hostCreate(0);}).catch(function(){
-    S.connecting=false;setBusy(false);
-    homeError("載入唔到連線元件，可能係網絡問題。撳多次「開房」再試，或者轉個網絡。");
-  });
-});
-function hostCreate(tries){
   S.roomCode=genCode();
-  var peer=new Peer(PEER_PREFIX+S.roomCode,peerOptions());
-  S.peer=peer;
-  var opened=false;
-  var timer=setTimeout(function(){
-    if(!opened){try{peer.destroy();}catch(e){}
-      S.connecting=false;setBusy(false);
-      homeError("連唔到配對伺服器（等咗太耐）。請檢查網絡，再撳「開房」重試。");}
-  },15000);
-  peer.on("open",function(){
-    opened=true;clearTimeout(timer);S.connecting=false;setBusy(false);
+  toast("開緊房…");
+  connectRelay(function(){
+    S.connecting=false;setBusy(false);
     enterLobby();
     $("lobbyStatus").textContent="房間開好喇！將房間碼俾朋友，等佢入房…";
     $("lobbySpin").style.display="block";
+  },function(){
+    S.connecting=false;setBusy(false);cleanupRelay();
+    homeError("連唔到中繼伺服器。請檢查網絡，再撳「開房」重試。");
   });
-  peer.on("connection",function(conn){
-    if(S.conn&&S.connected){try{conn.close();}catch(e){}return;} /* room full */
-    setupConn(conn);
-  });
-  peer.on("error",function(err){
-    clearTimeout(timer);
-    if(err&&err.type==="unavailable-id"&&tries<5){try{peer.destroy();}catch(e){}hostCreate(tries+1);return;}
-    if(!opened){S.connecting=false;setBusy(false);
-      homeError("開房失敗（"+(err&&err.type||"網絡錯誤")+"）。請再撳「開房」重試。");}
-    else if(!S.connected){lobbyError("連線出問題（"+(err&&err.type||"")+"），可以離開再重新開房。");}
-  });
-  peer.on("disconnected",function(){try{peer.reconnect();}catch(e){}});
-}
-
+});
 $("btnJoin").addEventListener("click",function(){
   if(S&&S.connecting)return;
   clearHomeError();
@@ -551,65 +616,40 @@ $("btnJoin").addEventListener("click",function(){
   if(code.length!==6){homeError("房間碼要 6 位，檢查下朋友俾你嗰個碼有冇入錯。");$("codeInput").focus();return;}
   S=freshState("online-guest");S.myName=myNick("朋友");S.roomCode=code;S.connecting=true;setBusy(true);
   toast("入緊房…");
-  loadPeerJS().then(function(){guestJoin(1);}).catch(function(){
-    S.connecting=false;setBusy(false);
-    homeError("載入唔到連線元件，可能係網絡問題。撳多次「入房對戰」再試。");
-  });
-});
-function guestJoin(attempt){
-  var peer=new Peer(peerOptions());
-  S.peer=peer;
   var settled=false;
   var timer=setTimeout(function(){
-    if(!settled){settled=true;
-      try{peer.destroy();}catch(e){}
-      if(attempt<3){toast("連線慢咗啲，自動重試緊（第"+(attempt+1)+"次）…");guestJoin(attempt+1);return;}
-      S.connecting=false;setBusy(false);
-      homeError("入唔到房：試咗3次都連唔上。可能房間碼入錯、朋友未開房、或者其中一方網絡擋住咗。確認個碼啱，叫朋友留喺遊戲頁面，再撳「入房對戰」重試。");}
-  },15000);
-  peer.on("open",function(){
-    var conn=peer.connect(PEER_PREFIX+S.roomCode,{reliable:true});
-    setupConn(conn,function(){
-      if(!settled){settled=true;clearTimeout(timer);S.connecting=false;setBusy(false);enterLobby();}
-    });
-  });
-  peer.on("error",function(err){
-    if(settled)return;
-    if(err&&err.type==="peer-unavailable"){
-      settled=true;clearTimeout(timer);
-      try{peer.destroy();}catch(e){}
-      if(attempt<3){setTimeout(function(){guestJoin(attempt+1);},1500);return;}
-      S.connecting=false;setBusy(false);
-      homeError("搵唔到呢間房。房間碼可能入錯，或者朋友已經閂咗頁面。叫朋友重新開房俾個新碼你。");
-    }
-  });
-  peer.on("disconnected",function(){try{peer.reconnect();}catch(e){}});
-}
-
-function setupConn(conn,onOpen){
-  S.conn=conn;
-  conn.on("open",function(){
-    S.connected=true;S.oppJoined=true;
+    if(settled||S.connected)return;
+    settled=true;S.connecting=false;setBusy(false);cleanupRelay();
+    homeError("入唔到房：等咗太耐都連唔上。可能房間碼入錯、朋友未開房、或者朋友已經閂咗頁面。叫朋友留喺遊戲頁面，確認個碼啱，再撳「入房對戰」重試。");
+  },30000);
+  connectRelay(function(){
     send({type:"hello",name:S.myName});
-    if(onOpen)onOpen();
-    updateLobby();
+    S.helloTimer=setInterval(function(){
+      if(S.connected){clearInterval(S.helloTimer);S.helloTimer=null;clearTimeout(timer);return;}
+      send({type:"hello",name:S.myName});
+    },2000);
+  },function(){
+    if(settled)return;
+    settled=true;clearTimeout(timer);S.connecting=false;setBusy(false);cleanupRelay();
+    homeError("連唔到中繼伺服器。請檢查網絡，再撳「入房對戰」重試。");
   });
-  conn.on("data",function(data){onMessage(data);});
-  conn.on("close",function(){onDisconnect();});
-  conn.on("error",function(){onDisconnect();});
-}
+});
 var msgCounter=0;
 function send(obj){
-  if(!S||!S.conn||!S.connected)return;
-  obj.mid=(S.mode==="online-host"?"h":"g")+(++msgCounter)+"-"+Date.now();
-  try{S.conn.send(obj);}catch(e){}
+  if(!S||!S.clients||!S.clients.length)return;
+  if(!S.connected&&obj.type!=="hello"&&obj.type!=="ping")return;
+  obj.mid=(S.mode==="online-host"?"h":"g")+(++msgCounter)+"-"+Date.now()+"-"+Math.floor(Math.random()*1e6);
+  obj.from=S.myId;
+  var topic=S.topic;
+  encryptMsg(obj).then(function(payload){
+    (S.clients||[]).forEach(function(c){
+      if(c.connected){try{c.publish(topic,payload,{qos:1});}catch(e){}}
+    });
+  }).catch(function(){});
 }
 function onDisconnect(){
   if(!S||S.mode==="solo")return;
-  var wasConnected=S.connected;
-  S.connected=false;
-  if(S.phase==="home"||!wasConnected)return;
-  if(S.gameOver)return;
+  if(S.phase==="home"||S.gameOver)return;
   $("ovDisc").classList.add("on");
 }
 
@@ -767,8 +807,7 @@ $("btnQuitResult").addEventListener("click",function(){$("ovResult").classList.r
 function goHome(){
   if(S){
     if(S.botTimer)clearTimeout(S.botTimer);
-    try{if(S.conn)S.conn.close();}catch(e){}
-    try{if(S.peer)S.peer.destroy();}catch(e){}
+    cleanupRelay();
   }
   S=null;setBusy(false);show("scr-home");
 }
